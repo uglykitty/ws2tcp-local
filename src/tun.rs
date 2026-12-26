@@ -1,89 +1,90 @@
-use std::{
-    collections::HashMap,
-    fs::{File, OpenOptions},
-    io::{Read, Write},
-    net::{Ipv4Addr, SocketAddr},
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
-    process::Command,
-};
+mod fake;
+mod linux;
+mod resolver;
+use resolver::Resolver;
 
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
 use netstack_smoltcp::StackBuilder;
-use tokio::{io::unix::AsyncFd, sync::mpsc, task::JoinSet};
-use ws2tcp_local_core::service::GatewayForwarder;
+use std::{
+    collections::HashMap,
+    net::{Ipv4Addr, SocketAddr},
+};
+use tokio::{sync::mpsc, task::JoinSet};
+use ws2tcp_local_core::service::{GatewayForwarder, TunTarget};
 
-fn ip(args: &[&str]) -> Result<()> {
-    let status = Command::new("ip")
-        .args(args)
-        .status()
-        .context("run ip (iproute2)")?;
-    ensure!(status.success(), "ip {} failed: {status}", args.join(" "));
-    Ok(())
-}
-
-fn open(address: Ipv4Addr, routes: &[Ipv4Addr]) -> Result<AsyncFd<File>> {
-    ensure!(
-        !address.is_unspecified()
-            && !address.is_loopback()
-            && !address.is_multicast()
-            && !address.is_broadcast(),
-        "invalid TUN address {address}"
-    );
-    for &dst in routes {
-        ensure!(
-            !dst.is_unspecified()
-                && !dst.is_loopback()
-                && !dst.is_multicast()
-                && !dst.is_broadcast()
-                && dst != address,
-            "invalid TUN destination {dst}"
-        );
-    }
-    let tun = OpenOptions::new()
-        .custom_flags(libc::O_NONBLOCK)
-        .read(true)
-        .write(true)
-        .open("/dev/net/tun")
-        .context("open Linux TUN device")?;
-    // SAFETY: a zeroed ifreq is valid. An empty name asks Linux for a fresh tun%d.
-    let mut req: libc::ifreq = unsafe { std::mem::zeroed() };
-    req.ifr_ifru.ifru_flags = (libc::IFF_TUN | libc::IFF_NO_PI | libc::IFF_TUN_EXCL) as _;
-    // SAFETY: tun is open and req is writable for the full TUNSETIFF call.
-    if unsafe { libc::ioctl(tun.as_raw_fd(), libc::TUNSETIFF, &mut req) } < 0 {
-        return Err(std::io::Error::last_os_error()).context("create TUN (requires CAP_NET_ADMIN)");
-    }
-    let name: String = req
-        .ifr_name
-        .iter()
-        .take_while(|&&c| c != 0)
-        .map(|&c| c as u8 as char)
-        .collect();
-    ip(&["addr", "add", &format!("{address}/32"), "dev", &name])?;
-    ip(&["link", "set", "dev", &name, "mtu", "1500", "up"])?;
-    for dst in routes {
-        ip(&["route", "add", &format!("{dst}/32"), "dev", &name])?;
-    }
-    // Closing the last descriptor removes this nonpersistent interface and its routes.
-    Ok(AsyncFd::new(tun)?)
+// Packet boundaries are preserved. Platforms own interface setup, bypass and cleanup.
+trait PacketDevice {
+    async fn receive(&self, packet: &mut [u8]) -> std::io::Result<usize>;
+    async fn send(&self, packet: &[u8]) -> std::io::Result<usize>;
 }
 
 const MAX_FLOWS: usize = 1024;
 type Flow = (SocketAddr, SocketAddr);
 
-pub async fn run(
-    address: Ipv4Addr,
-    routes: Vec<Ipv4Addr>,
-    gateway: GatewayForwarder,
-) -> Result<()> {
+pub struct Config {
+    pub address: Ipv4Addr,
+    pub routes: Vec<Ipv4Addr>,
+    pub global: bool,
+    pub upstream: Option<SocketAddr>,
+    pub fake_ip: bool,
+}
+
+pub async fn run(config: Config, gateway: GatewayForwarder) -> Result<()> {
+    let Config {
+        address,
+        routes,
+        global,
+        upstream,
+        fake_ip,
+    } = config;
+    let resolver = upstream
+        .map(|server| Resolver::new(server, fake_ip, address))
+        .transpose()?;
     for hop in gateway.next_hops().await? {
         if let std::net::IpAddr::V4(ip) = hop.ip().to_canonical() {
             ensure!(
-                ip != address && !routes.contains(&ip),
+                ip != address && !routes.contains(&ip) && !(fake_ip && fake::contains(ip.into())),
                 "TUN would capture gateway or upstream {ip}"
             );
         }
     }
+    let dev = linux::open(address, &routes, global, fake_ip)?;
+    tracing::info!(%address, ?routes, global, "TUN forwarding to gateway");
+    serve(dev, gateway, global, resolver).await
+}
+
+// Explicit host routes always proxy. Global capture can also send traffic direct,
+// because the platform excludes our outbound sockets from capture.
+async fn target(
+    gateway: &GatewayForwarder,
+    global: bool,
+    dst: SocketAddr,
+    resolver: Option<&Resolver>,
+    name: Option<&str>,
+) -> Result<TunTarget> {
+    if let Some(host) = name {
+        if gateway.should_proxy(host) {
+            return Ok(TunTarget::Domain(host.to_owned(), dst.port()));
+        }
+        let ip = resolver
+            .context("missing DNS upstream")?
+            .real_ip(host)
+            .await?;
+        return Ok(TunTarget::Direct(SocketAddr::new(ip.into(), dst.port())));
+    }
+    if global && !gateway.should_proxy(&dst.ip().to_string()) {
+        return Ok(TunTarget::Direct(dst));
+    }
+    Ok(TunTarget::Gateway(dst))
+}
+
+async fn serve(
+    dev: impl PacketDevice,
+    gateway: GatewayForwarder,
+    global: bool,
+    resolver: Option<Resolver>,
+) -> Result<()> {
     let (stack, runner, udp, tcp) = StackBuilder::default()
         .mtu(1500)
         .enable_tcp(true)
@@ -93,14 +94,10 @@ pub async fn run(
     let mut tcp = tcp.context("missing TCP listener")?;
     let (mut datagrams, mut replies) = udp.context("missing UDP socket")?.split();
     let (mut sink, mut packets) = stack.split();
-    let dev = open(address, &routes)?;
-    tracing::info!(%address, ?routes, "TUN forwarding to gateway");
     let mut buf = vec![0; 65535];
     let input = async {
         loop {
-            let n = dev
-                .async_io(tokio::io::Interest::READABLE, |mut f| f.read(&mut buf))
-                .await?;
+            let n = dev.receive(&mut buf).await?;
             ensure!(n > 0, "TUN closed");
             sink.send(buf[..n].to_vec()).await?;
         }
@@ -108,9 +105,7 @@ pub async fn run(
     let output = async {
         while let Some(packet) = packets.next().await {
             let packet = packet?;
-            let n = dev
-                .async_io(tokio::io::Interest::WRITABLE, |mut f| f.write(&packet))
-                .await?;
+            let n = dev.send(&packet).await?;
             ensure!(n == packet.len(), "short TUN write");
         }
         bail!("stack output closed")
@@ -144,10 +139,36 @@ pub async fn run(
             Some((stream, _, dst)) = tcp.next() => {
                 if tasks.len() < MAX_FLOWS {
                     let gateway = gateway.clone();
-                    tasks.spawn(async move { (None, gateway.tcp(stream, dst).await) });
+                    let dns = resolver.clone();
+                    tasks.spawn(async move {
+                        let result = async {
+                            if let Some(dns) = &dns && dst.port() == 53 {
+                                return dns.tcp(stream).await;
+                            }
+                            let lease = dns.as_ref().map(|d| d.lease(dst)).transpose()?.flatten();
+                            let route = target(&gateway, global, dst, dns.as_ref(), lease.as_deref()).await?;
+                            gateway.tcp(stream, route).await
+                        }.await;
+                        (None, result)
+                    });
                 }
             }
             Some((data, src, dst)) = datagrams.next() => {
+                if let Some(dns) = &resolver && dst.port() == 53 {
+                    if tasks.len() < MAX_FLOWS {
+                        let dns = dns.clone();
+                        let tx = tx.clone();
+                        tasks.spawn(async move {
+                            let result = async {
+                                let reply = dns.answer(&data, false).await?;
+                                tx.send((reply, dst, src)).await?;
+                                Ok(())
+                            }.await;
+                            (None, result)
+                        });
+                    }
+                    continue;
+                }
                 let key = (src, dst);
                 if flows.get(&key).is_none_or(mpsc::Sender::is_closed) {
                     if tasks.len() >= MAX_FLOWS { continue; }
@@ -155,11 +176,16 @@ pub async fn run(
                     flows.insert(key, sender);
                     let gateway = gateway.clone();
                     let tx = tx.clone();
+                    let dns = resolver.clone();
                     tasks.spawn(async move {
-                        let result = gateway.udp(dst, inbound, |bytes| async {
-                            tx.send((bytes, dst, src)).await?;
-                            Ok(())
-                        }).await;
+                        let result = async {
+                            let lease = dns.as_ref().map(|d| d.lease(dst)).transpose()?.flatten();
+                            let route = target(&gateway, global, dst, dns.as_ref(), lease.as_deref()).await?;
+                            gateway.udp(route, inbound, |bytes| async {
+                                tx.send((bytes, dst, src)).await?;
+                                Ok(())
+                            }).await
+                        }.await;
                         (Some(key), result)
                     });
                 }

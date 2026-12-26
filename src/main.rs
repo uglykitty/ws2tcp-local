@@ -93,24 +93,28 @@ async fn main() -> Result<()> {
     #[cfg(target_os = "linux")]
     let (enable_http, tun_config) = (
         !args.no_http,
-        args.tun.then(|| {
-            (
-                args.tun_address
-                    .unwrap_or(std::net::Ipv4Addr::new(198, 18, 0, 1)),
-                args.tun_route.clone(),
-            )
+        args.tun.then(|| tun::Config {
+            address: args
+                .tun_address
+                .unwrap_or(std::net::Ipv4Addr::new(198, 18, 0, 1)),
+            routes: args.tun_route.clone(),
+            global: args.tun_global,
+            upstream: args.dns_upstream,
+            fake_ip: args.fake_ip,
         }),
     );
     #[cfg(not(target_os = "linux"))]
     let enable_http = true;
     let control_path = args.control.clone();
     let basic_auth_from_cli = args.basic_auth.is_some();
-    let mut settings = Settings::resolve(args.into())?;
+    let default_mode = ws2tcp_local_core::ProxyMode::Auto;
     #[cfg(target_os = "linux")]
-    if !enable_http && settings.socks_listen.is_none() {
-        // All TUN routes are explicit. No domain rules are needed without proxy listeners.
-        settings.proxy_mode = ws2tcp_local_core::ProxyMode::Global;
-    }
+    let default_mode = if args.tun_global || (args.no_http && args.socks_listen.is_none()) {
+        ws2tcp_local_core::ProxyMode::Global
+    } else {
+        default_mode
+    };
+    let mut settings = Settings::resolve_with_default_mode(args.into(), default_mode)?;
     settings.add_header(
         "User-Agent",
         &format!("ws2tcp-local/{}", env!("CARGO_PKG_VERSION")),
@@ -136,18 +140,14 @@ async fn main() -> Result<()> {
 
     let result = run_with_ingress(
         settings,
-        async {
-            if let Err(err) = tokio::signal::ctrl_c().await {
-                tracing::warn!(error = %err, "failed to listen for Ctrl+C");
-            }
-        },
+        shutdown(),
         mode_updates_rx,
         http3_updates_rx,
         enable_http,
         move |_gateway| async move {
             #[cfg(target_os = "linux")]
-            if let Some((address, routes)) = tun_config {
-                return tun::run(address, routes, _gateway).await;
+            if let Some(config) = tun_config {
+                return tun::run(config, _gateway).await;
             }
             std::future::pending().await
         },
@@ -175,5 +175,20 @@ fn warn_if_basic_auth_may_leak(basic_auth_from_cli: bool, basic_auth_from_enviro
         warn!(
             "Basic Auth credentials supplied through WS2TCP_LOCAL_BASIC_AUTH may be exposed in shell history or the process environment; continuing startup"
         );
+    }
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
+        tokio::select! {
+            _ = term.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+        return;
+    }
+    if let Err(err) = tokio::signal::ctrl_c().await {
+        warn!(error = %err, "failed to listen for Ctrl+C");
     }
 }

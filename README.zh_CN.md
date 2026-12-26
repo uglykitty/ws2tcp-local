@@ -145,9 +145,36 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --tun-route 192.
 每个 `--tun-route` 添加一条 IPv4 主机路由，随临时接口一起释放，不更改默认路由。
 启动时会检查当前网关或上游代理地址是否与 TUN 冲突。若地址可能变化，请确保所有出口地址均在路由之外。
 
-显式指定的 TUN 目标始终发往 Router。域名分流仅用于 HTTP 和 SOCKS5 入口。
-省略 `--no-http` 可保留 HTTP 代理，配置 `--socks-listen` 可同时提供 SOCKS5 服务。
-两个入口都关闭时跳过域名规则下载。TUN 选项目前只支持命令行。
+显式指定的 TUN 目标始终发往 Router。省略 `--no-http` 可保留 HTTP 代理，
+配置 `--socks-listen` 可同时提供 SOCKS5 服务。TUN 选项目前只支持命令行。
+
+### IPv4 全局接管和 Fake-IP
+
+请为 Local 使用专用服务账号。以下命令会影响当前网络命名空间中其他用户的 IPv4 流量，包括局域网流量。
+请将示例网关和 DNS 上游替换为实际地址。
+
+```sh
+ws2tcp-local --gateway wss://example.com/tunnel --tun --tun-global --no-http \
+  --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
+```
+
+- `--tun-global` 与 `--tun-route` 互斥。全局接管默认使用 `global`，将 TCP 和 UDP 发给 Router。
+  `--proxy-mode auto` 则按还原后的域名分流。没有域名的流量按 IP 匹配，未命中或规则加载失败时直连。
+- Linux 通过独立的 IPv4 路由表 20265 和优先级 8999、9000 的规则接管流量。
+  本机地址、优先级更高的规则和 Local 所属 UID 的普通出站连接保留原有路径。
+  同一 UID 下的其他应用也会绕过接管。不要在同一账号下运行需要代理的客户端。
+  正常退出清理规则。强制终止后临时路由自动消失，相同 UID 和接口地址重启时可复用遗留规则。
+- `--dns-hijack` 只处理进入 TUN 的 UDP/TCP 53。必须指定 `--dns-upstream`，
+  上游查询使用独立的直连套接字。请选用可直接访问的真实解析器，避免使用会把请求送回 TUN 的本地转发器。
+  不修改系统 DNS。回环查询、DoH、DoT 不会被改写。
+- `--fake-ip` 需要 DNS 接管。常规 A 查询从 `198.18.0.0/15` 分配地址，TTL 60 秒，
+  映射保留 10 分钟，活跃连接继续持有映射。已知虚拟地址可反查 PTR。
+  AAAA、HTTPS 和 SVCB 返回空答案。单标签、本地域名及其他查询转给上游。
+  映射只存在内存中。重启后请清理客户端 DNS 缓存，未知虚拟地址会被拒绝。
+- IPv6 不接管。TUN 只转发 TCP 和 UDP，其他进入 TUN 的协议可能被丢弃。
+  关闭 DNS 接管和 Fake-IP 时，省略 `--dns-hijack`、`--dns-upstream` 和 `--fake-ip`。
+
+### 独立 DNS 转发
 
 独立 DNS 服务仅转发显式发往回环监听地址的 UDP 和 TCP 查询。请指定上游 IP 和端口：
 

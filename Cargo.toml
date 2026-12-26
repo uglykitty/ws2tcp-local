@@ -34,3 +34,5 @@ ws2tcp-local-core = { version = "0.11.1", path = "ws2tcp-local-core" }
 libc = "0.2"
 netstack-smoltcp = "0.2.5"
 futures-util = { version = "0.3", features = ["sink"] }
+hickory-proto = { version = "0.24.4", default-features = false }
+rand = "0.9"

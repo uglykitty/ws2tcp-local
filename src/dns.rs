@@ -2,13 +2,13 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::{Result, ensure};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
     task::JoinSet,
     time::timeout,
 };
 
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 const LIMIT: usize = 256;
 
 pub async fn run(listen: SocketAddr, upstream: SocketAddr) -> Result<()> {
@@ -51,7 +51,7 @@ pub async fn run(listen: SocketAddr, upstream: SocketAddr) -> Result<()> {
     }
 }
 
-fn query(data: &[u8]) -> bool {
+pub(crate) fn query(data: &[u8]) -> bool {
     data.len() >= 12 && data[2] & 0x80 == 0
 }
 
@@ -65,6 +65,12 @@ async fn forward_udp(
     upstream: SocketAddr,
     request: Vec<u8>,
 ) -> Result<()> {
+    let reply = exchange_udp(upstream, &request).await?;
+    local.send_to(&reply, peer).await?;
+    Ok(())
+}
+
+pub(crate) async fn exchange_udp(upstream: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
     // A connected socket per request isolates clients even for identical IDs.
     let socket = UdpSocket::bind(if upstream.is_ipv4() {
         "0.0.0.0:0"
@@ -73,18 +79,18 @@ async fn forward_udp(
     })
     .await?;
     socket.connect(upstream).await?;
-    socket.send(&request).await?;
+    socket.send(request).await?;
     let mut reply = vec![0; 65535];
     loop {
         let n = socket.recv(&mut reply).await?;
-        if matches_reply(&request, &reply[..n]) {
-            local.send_to(&reply[..n], peer).await?;
-            return Ok(());
+        if matches_reply(request, &reply[..n]) {
+            reply.truncate(n);
+            return Ok(reply);
         }
     }
 }
 
-async fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
+pub(crate) async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
     let len = stream.read_u16().await?;
     ensure!(len >= 12, "short DNS frame");
     let mut data = vec![0; len.into()];
@@ -92,7 +98,7 @@ async fn read_frame(stream: &mut TcpStream) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-async fn write_frame(stream: &mut TcpStream, data: &[u8]) -> Result<()> {
+pub(crate) async fn write_frame(stream: &mut (impl AsyncWrite + Unpin), data: &[u8]) -> Result<()> {
     stream.write_u16(data.len() as u16).await?;
     stream.write_all(data).await?;
     Ok(())
@@ -103,12 +109,17 @@ async fn forward_tcp(mut client: TcpStream, upstream: SocketAddr) -> Result<()> 
         let request = timeout(Duration::from_secs(30), read_frame(&mut client)).await??;
         ensure!(query(&request), "invalid DNS query");
         timeout(WAIT, async {
-            let mut remote = TcpStream::connect(upstream).await?;
-            write_frame(&mut remote, &request).await?;
-            let reply = read_frame(&mut remote).await?;
-            ensure!(matches_reply(&request, &reply), "invalid DNS response");
+            let reply = exchange_tcp(upstream, &request).await?;
             write_frame(&mut client, &reply).await
         })
         .await??;
     }
+}
+
+pub(crate) async fn exchange_tcp(upstream: SocketAddr, request: &[u8]) -> Result<Vec<u8>> {
+    let mut remote = TcpStream::connect(upstream).await?;
+    write_frame(&mut remote, request).await?;
+    let reply = read_frame(&mut remote).await?;
+    ensure!(matches_reply(request, &reply), "invalid DNS response");
+    Ok(reply)
 }

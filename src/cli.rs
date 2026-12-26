@@ -35,12 +35,32 @@ pub struct Args {
 
     /// Enable in-process TUN forwarding to the gateway (Linux, needs CAP_NET_ADMIN).
     #[cfg(target_os = "linux")]
-    #[arg(long, requires = "tun_route")]
+    #[arg(long, requires = "tun_targets")]
     pub tun: bool,
+
+    /// Route non-local IPv4 traffic from other UIDs through TUN.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "tun", group = "tun_targets")]
+    pub tun_global: bool,
+
+    /// Handle TCP and UDP port 53 queries received by global TUN.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires_all = ["tun_global", "dns_upstream"])]
+    pub dns_hijack: bool,
+
+    /// Real resolver IP:port for intercepted queries and direct Fake-IP destinations.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "dns_hijack")]
+    pub dns_upstream: Option<SocketAddr>,
+
+    /// Synthesize IPv4 answers from 198.18.0.0/15 and restore names for routing.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "dns_hijack")]
+    pub fake_ip: bool,
 
     /// IPv4 host to route through the gateway. Repeat for more hosts.
     #[cfg(target_os = "linux")]
-    #[arg(long, requires = "tun")]
+    #[arg(long, requires = "tun", group = "tun_targets")]
     pub tun_route: Vec<std::net::Ipv4Addr>,
 
     /// Unused IPv4 address for the temporary interface.
@@ -297,6 +317,21 @@ mod tests {
         .unwrap();
         assert!(args.no_http && args.socks_listen.is_none());
         assert_eq!(args.tun_route.len(), 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn global_tun_dns_requires_explicit_upstream_and_excludes_host_routes() {
+        let mut args = vec!["ws2tcp-local", "--tun", "--tun-global"];
+        assert!(Args::try_parse_from(&args).is_ok());
+        args.push("--fake-ip");
+        assert!(Args::try_parse_from(&args).is_err());
+        args.push("--dns-hijack");
+        assert!(Args::try_parse_from(&args).is_err());
+        args.push("--dns-upstream=127.0.0.1:5300");
+        assert!(Args::try_parse_from(&args).is_ok());
+        args.push("--tun-route=192.0.2.9");
+        assert!(Args::try_parse_from(&args).is_err());
     }
 
     #[test]
