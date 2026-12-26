@@ -341,7 +341,9 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
   --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
 ```
 
-- Requires `/dev/net/tun`, `CAP_NET_ADMIN`, iproute2 and IPv6 support.
+- Requires read/write access to `/dev/net/tun`, `CAP_NET_ADMIN` and IPv6 support.
+  The CLI configures routes directly via rtnetlink. For a dedicated service account,
+  restrict execution to that account and run `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local` after each installation.
   Setup rolls back if either family fails. The defaults for `--tun-address`
   and `--tun-address6` are `198.18.0.1/32` and `fd53:7773:3274::1/128`.
 - In `auto` mode, rules match restored names or literal IPs. Unmatched

@@ -156,7 +156,9 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
   --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
 ```
 
-- 需要 `/dev/net/tun`、`CAP_NET_ADMIN`、iproute2 和 IPv6 支持。任一地址族配置失败时回滚并退出。
+- 需要 `/dev/net/tun` 读写权限、`CAP_NET_ADMIN` 和 IPv6 支持。任一地址族配置失败时回滚并退出。
+  CLI 通过 rtnetlink 直接配置路由。使用专用服务账号时，请限制只有该账号可执行程序，
+  并在每次安装后运行 `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local`。
   接口地址可用 `--tun-address` 和 `--tun-address6` 设置，默认分别为 `198.18.0.1/32` 和 `fd53:7773:3274::1/128`。
 - `auto` 优先按还原的域名分流。没有域名时按 IP 匹配，未命中或规则加载失败时直连。
 - Linux 为 IPv4 和 IPv6 分别使用策略路由表 20265 和优先级 8999、9000 的规则。

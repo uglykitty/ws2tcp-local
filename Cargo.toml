@@ -36,3 +36,4 @@ netstack-smoltcp = "0.2.5"
 futures-util = { version = "0.3", features = ["sink"] }
 hickory-proto = { version = "0.24.4", default-features = false }
 rand = "0.9"
+rtnetlink = "0.24.0"
