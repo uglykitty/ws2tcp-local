@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0 - 2026-12-26
+
+### Added
+
+- Dual-stack TUN on Linux and Windows with global or rule-based forwarding,
+  optional DNS interception and Fake-IP. Windows TUN requires Administrator
+  privileges. Use the matching Windows TUN ZIP for the bundled Wintun DLL.
+- Standalone DNS forwarding and Linux systemd examples for proxy and TUN modes.
+- Native Linux interface and route configuration using rtnetlink.
+
 ## 0.12.1 - 2026-12-26
 
 ### Fixed

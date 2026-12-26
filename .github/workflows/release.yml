@@ -35,10 +35,12 @@ jobs:
             asset_name: ws2tcp-local-linux-arm64
             bin_ext: ""
           - os: windows-latest
+            wintun: amd64
             target: x86_64-pc-windows-msvc
             asset_name: ws2tcp-local-windows-x86_64
             bin_ext: ".exe"
           - os: windows-11-arm
+            wintun: arm64
             target: aarch64-pc-windows-msvc
             asset_name: ws2tcp-local-windows-arm64
             bin_ext: ".exe"
@@ -70,11 +72,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item "target/${{ matrix.target }}/release/${env:BIN_NAME}${{ matrix.bin_ext }}" "dist/${{ matrix.asset_name }}${{ matrix.bin_ext }}"
 
+      - name: Bundle Windows TUN support
+        if: matrix.wintun && hashFiles('ws2tcp-local-core/scripts/Install-Wintun.ps1') != ''
+        shell: pwsh
+        run: |
+          ./ws2tcp-local-core/scripts/Install-Wintun.ps1 -Architecture ${{ matrix.wintun }} -Destination bundle
+          Copy-Item "dist/${{ matrix.asset_name }}.exe" bundle/ws2tcp-local.exe
+          Copy-Item LICENSE,README.md,README.zh_CN.md bundle/
+          Copy-Item examples/ws2tcp-local.toml bundle/ws2tcp-local.example.toml
+          Compress-Archive -Path bundle/* -DestinationPath "dist/${{ matrix.asset_name }}-tun.zip"
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset_name }}
-          path: dist/${{ matrix.asset_name }}${{ matrix.bin_ext }}
+          path: dist/*
           if-no-files-found: error
 
   release:

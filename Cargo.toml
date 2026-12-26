@@ -1,6 +1,6 @@
 [package]
 name = "ws2tcp-local"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2024"
 description = "Local HTTP proxy client for ws2tcp-router."
 license = "MIT"
@@ -28,12 +28,4 @@ terminal_size = "0.4.4"
 tokio = { version = "1.45", features = ["rt", "macros", "signal", "sync", "net", "io-util", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ws2tcp-local-core = { version = "0.11.1", path = "ws2tcp-local-core" }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-netstack-smoltcp = "0.2.5"
-futures-util = { version = "0.3", features = ["sink"] }
-hickory-proto = { version = "0.24.4", default-features = false }
-rand = "0.9"
-rtnetlink = "0.24.0"
+ws2tcp-local-core = { version = "0.11.1", path = "ws2tcp-local-core", features = ["tun"] }

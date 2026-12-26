@@ -317,10 +317,10 @@ Or in the TOML configuration:
 insecure = true
 ```
 
-## In-process Linux TUN and standalone DNS forwarding
+## In-process TUN on Linux and Windows, and standalone DNS forwarding
 
-On Linux, `--tun` captures both IPv4 and IPv6. Choose the outgoing path with
-`--proxy-mode`. Use a dedicated service account. Capture affects other users
+On Windows and Linux, `--tun` captures IPv4 and IPv6. Choose the outgoing path
+with `--proxy-mode`. On Linux use a dedicated service account. Capture affects other users
 in the same network namespace, including LAN traffic.
 
 | Options | Input | Forwarding |
@@ -343,7 +343,39 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
   --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
 ```
 
-- Requires read/write access to `/dev/net/tun`, `CAP_NET_ADMIN` and IPv6 support.
+### Windows setup
+
+1. Extract the Windows `-tun.zip` release with the DLL beside the executable.
+   For the standalone EXE, download [Wintun](https://www.wintun.net/) (tested with 0.14.1). Copy
+   `wintun/bin/amd64/wintun.dll` (or `arm64` for ARM64) beside the executable
+   in a trusted directory. Ordinary HTTP/SOCKS use does not load the DLL.
+2. Run PowerShell as Administrator. For example, with an existing gateway config:
+
+   ```powershell
+   .\ws2tcp-local.exe --config .\ws2tcp-local.toml --tun --no-http --proxy-mode global
+   ```
+
+3. Use Ctrl+C or Ctrl+Break to stop. The CLI removes the Wintun adapter and
+   routes. Test in an isolated VM with
+   `python tests/windows_tun.py target/release/ws2tcp-local.exe`.
+
+Windows adds two /1 routes per family. More-specific routes, including most
+LANs, stay on their original interfaces. Existing /1 routes cause startup to
+fail. Gateway (or upstream proxy) and DNS upstream IPs bypass capture for
+**all processes**, including other connections to the same IP. Direct flows
+use the uplink detected at startup. Restart after changing networks or if
+the gateway address changes. Keep a route to your management host when
+testing remotely. A forced kill may leave temporary host routes for up to
+two minutes.
+
+System DNS settings stay unchanged. For Fake-IP, direct client DNS queries
+to a destination routed through Wintun, e.g. `198.18.0.2` with default
+addresses. The real `--dns-upstream` must be a different, reachable resolver.
+Queries to an on-link LAN resolver normally bypass TUN.
+
+### Linux setup and shared behavior
+
+- Linux requires read/write access to `/dev/net/tun`, `CAP_NET_ADMIN` and IPv6 support.
   The CLI configures routes directly via rtnetlink. For a dedicated service account,
   restrict execution to that account and run `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local` after each installation.
   Setup rolls back if either family fails. The defaults for `--tun-address`

@@ -5,14 +5,13 @@ use anyhow::{Result, anyhow};
 use clap::Parser;
 use tokio::sync::mpsc;
 use tracing::{error, warn};
-use ws2tcp_local_core::{GatewayCheckError, Settings, service::run_with_ingress};
+use ws2tcp_local_core::{GatewayCheckError, Settings, run_proxy_with_updates};
 
 mod cli;
 mod control;
-mod dns;
 mod netstat;
-#[cfg(target_os = "linux")]
-mod tun;
+#[cfg(any(target_os = "linux", windows))]
+use ws2tcp_local_core::{TunConfig, run_proxy_with_tun};
 
 fn init_logging(log_level: Option<&str>) -> Result<()> {
     let filter = match log_level {
@@ -61,7 +60,10 @@ async fn main() -> Result<()> {
                 })
         };
         return match command {
-            cli::Command::Dns { listen, upstream } => dns::run(*listen, *upstream).await,
+            cli::Command::Dns { listen, upstream } => {
+                eprintln!("DNS UDP/TCP {listen} -> {upstream}");
+                ws2tcp_local_core::run_dns_forwarder(*listen, *upstream, shutdown()).await
+            }
             cli::Command::Netstat { json, watch } => {
                 netstat::run(&control_path()?, *json, *watch).await
             }
@@ -90,24 +92,21 @@ async fn main() -> Result<()> {
         };
     }
 
-    #[cfg(target_os = "linux")]
-    let (enable_http, tun_config) = (
-        !args.no_http,
-        args.tun.then(|| tun::Config {
-            address: args
-                .tun_address
-                .unwrap_or(std::net::Ipv4Addr::new(198, 18, 0, 1)),
-            address6: args.tun_address6.unwrap_or(tun::DEFAULT_V6),
+    #[cfg(any(target_os = "linux", windows))]
+    let tun_config = args.tun.then(|| {
+        let defaults = TunConfig::default();
+        TunConfig {
+            address: args.tun_address.unwrap_or(defaults.address),
+            address6: args.tun_address6.unwrap_or(defaults.address6),
             upstream: args.dns_upstream,
             fake_ip: args.fake_ip,
-        }),
-    );
-    #[cfg(not(target_os = "linux"))]
-    let enable_http = true;
+            enable_http: !args.no_http,
+        }
+    });
     let control_path = args.control.clone();
     let basic_auth_from_cli = args.basic_auth.is_some();
     let default_mode = ws2tcp_local_core::ProxyMode::Auto;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let default_mode = if args.tun {
         ws2tcp_local_core::ProxyMode::Global
     } else {
@@ -137,20 +136,20 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    let result = run_with_ingress(
-        settings,
-        shutdown(),
-        mode_updates_rx,
-        http3_updates_rx,
-        enable_http,
-        move |_gateway| async move {
-            #[cfg(target_os = "linux")]
-            if let Some(config) = tun_config {
-                return tun::run(config, _gateway).await;
-            }
-            std::future::pending().await
-        },
-    )
+    let result = async {
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(config) = tun_config {
+            return run_proxy_with_tun(
+                settings,
+                config,
+                shutdown(),
+                mode_updates_rx,
+                http3_updates_rx,
+            )
+            .await;
+        }
+        run_proxy_with_updates(settings, shutdown(), mode_updates_rx, http3_updates_rx).await
+    }
     .await;
 
     // The gateway is checked before anything is served; tell the user what to fix and exit
@@ -183,6 +182,14 @@ async fn shutdown() {
     {
         tokio::select! {
             _ = term.recv() => (),
+            _ = tokio::signal::ctrl_c() => (),
+        }
+        return;
+    }
+    #[cfg(windows)]
+    if let Ok(mut interrupt) = tokio::signal::windows::ctrl_break() {
+        tokio::select! {
+            _ = interrupt.recv() => (),
             _ = tokio::signal::ctrl_c() => (),
         }
         return;

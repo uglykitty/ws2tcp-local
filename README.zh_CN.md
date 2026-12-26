@@ -133,10 +133,10 @@ cargo run -- --listen 127.0.0.1:3128 --gateway wss://example.com
 `ws2tcp-local` 会连接 `/router/tcp:<host>:<port>`，反向代理必须把它转发为
 `/tcp:<host>:<port>` 给 `ws2tcp-router`。
 
-## Linux 进程内 TUN 与独立 DNS 转发
+## Linux 和 Windows 进程内 TUN 与独立 DNS 转发
 
-在 Linux 上，`--tun` 始终接管 IPv4 和 IPv6，`--proxy-mode` 决定流量的出口。
-请使用专用服务账号。接管会影响当前网络命名空间内其他用户的流量，包括局域网流量。
+在 Linux 和 Windows 上，`--tun` 始终接管 IPv4 和 IPv6，`--proxy-mode` 决定流量的出口。
+Linux 下请使用专用服务账号。接管会影响当前网络命名空间内其他用户的流量，包括局域网流量。
 
 | 参数 | 入口 | 转发策略 |
 | --- | --- | --- |
@@ -158,7 +158,34 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
   --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
 ```
 
-- 需要 `/dev/net/tun` 读写权限、`CAP_NET_ADMIN` 和 IPv6 支持。任一地址族配置失败时回滚并退出。
+### Windows 设置
+
+1. 使用 Windows 的 `-tun.zip` 发布包时，完整解压并保留同目录中的 DLL。
+   如果单独下载了 EXE，请从 [Wintun 官网](https://www.wintun.net/) 下载驱动包（已测试 0.14.1）。
+   将 `wintun/bin/amd64/wintun.dll` 放在与程序相同的可信目录。ARM64 版本使用
+   `arm64` 目录里的 DLL。普通 HTTP/SOCKS 模式不加载此 DLL。
+2. 以管理员身份打开 PowerShell，使用已有网关配置启动。
+
+   ```powershell
+   .\ws2tcp-local.exe --config .\ws2tcp-local.toml --tun --no-http --proxy-mode global
+   ```
+
+3. 按 Ctrl+C 或 Ctrl+Break 退出，程序会删除临时网卡和路由。可在隔离的虚拟机中运行
+   `python tests/windows_tun.py target/release/ws2tcp-local.exe` 验证收发和清理。
+
+Windows 为每个地址族添加两条 /1 路由。更具体的路由（通常包括局域网）保持原路径。
+如果已有 /1 路由，启动会失败。网关（或上游代理）和真实 DNS 上游地址会绕过接管，
+**所有进程**访问这些 IP 的连接都受影响。直连流量使用启动时检测到的出口网卡。
+切换网络或网关地址变化后请重启。远程测试前请确认管理连接有独立路由。
+强制终止后，临时主机路由可能保留最多两分钟。
+
+程序不修改系统 DNS。使用 Fake-IP 时，请让客户端向经过 Wintun 的地址发送 DNS 查询，
+如默认配置下的 `198.18.0.2`。请另选可直连的真实解析器作为 `--dns-upstream`。
+同一局域网内的 DNS 服务器通常不会经过 TUN。
+
+### Linux 设置与通用行为
+
+- Linux 需要 `/dev/net/tun` 读写权限、`CAP_NET_ADMIN` 和 IPv6 支持。任一地址族配置失败时回滚并退出。
   CLI 通过 rtnetlink 直接配置路由。使用专用服务账号时，请限制只有该账号可执行程序，
   并在每次安装后运行 `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local`。
   接口地址可用 `--tun-address` 和 `--tun-address6` 设置，默认分别为 `198.18.0.1/32` 和 `fd53:7773:3274::1/128`。
