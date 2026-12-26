@@ -1,0 +1,11 @@
+[Unit]
+Description=ws2tcp-local user proxy
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/ws2tcp-local --config %h/.config/ws2tcp-local/ws2tcp-local.toml --control %t/ws2tcp-local.sock
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

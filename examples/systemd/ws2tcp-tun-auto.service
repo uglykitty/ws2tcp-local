@@ -1,0 +1,21 @@
+[Unit]
+Description=ws2tcp-local dual-stack TUN (auto)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ws2tcp-local
+StateDirectory=ws2tcp-local
+WorkingDirectory=/var/lib/ws2tcp-local
+RuntimeDirectory=ws2tcp-local
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+EnvironmentFile=/etc/ws2tcp-local/tun.env
+ExecStart=/usr/local/bin/ws2tcp-local --config /etc/ws2tcp-local/ws2tcp-local.toml --control /run/ws2tcp-local/control.sock --tun --no-http --proxy-mode auto --dns-hijack --dns-upstream ${DNS_UPSTREAM} --fake-ip
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
