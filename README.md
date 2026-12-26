@@ -332,7 +332,7 @@ in the same network namespace, including LAN traffic.
 
 Without a CLI or config setting, the policy defaults to `global` with TUN and
 `auto` otherwise. Use `--no-http` to disable HTTP or `--socks-listen` to enable
-SOCKS5. TUN options are CLI-only. Replace the gateway and resolver below.
+SOCKS5. TUN options are CLI-only. Replace the gateway below.
 
 ```sh
 # Forward captured traffic through the Router
@@ -340,7 +340,7 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --proxy-mode glo
 
 # Restore names with Fake-IP and select Router or direct by domain
 ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
-  --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
+  --proxy-mode auto --dns-hijack --fake-ip
 ```
 
 ### Windows setup
@@ -370,7 +370,7 @@ two minutes.
 
 System DNS settings stay unchanged. For Fake-IP, direct client DNS queries
 to a destination routed through Wintun, e.g. `198.18.0.2` with default
-addresses. The real `--dns-upstream` must be a different, reachable resolver.
+addresses. The system resolver is detected before routes are installed.
 Queries to an on-link LAN resolver normally bypass TUN.
 
 ### Linux setup and shared behavior
@@ -389,18 +389,18 @@ Queries to an on-link LAN resolver normally bypass TUN.
   forced kill the routes disappear and a restart with the same UID and
   interface address can reuse the tagged rules.
 - `--dns-hijack` handles UDP and TCP port 53 only on packets entering TUN.
-  Supply a directly reachable `--dns-upstream` that will not forward back into
-  TUN. Resolver sockets connect directly. System DNS settings stay intact.
+  The first valid system DNS server is selected at startup. DNS interception
+  fails explicitly if none is available. System DNS settings stay intact.
   Loopback queries, DoH and DoT are not rewritten.
-- `--fake-ip` requires DNS interception. A and AAAA queries use `198.18.0.0/15`
+- `--fake-ip` enables DNS interception. A and AAAA queries use `198.18.0.0/15`
   and `fd53:7773:3274::/111` respectively with a 60-second TTL. Mappings last ten minutes and stay
   pinned during active flows. Known addresses support PTR. HTTPS and
   SVCB receive empty answers. Single-label names, local names and other types
   go upstream. Mappings live in memory. Clear client DNS caches after restart.
   Unknown virtual addresses are rejected.
 - Only TCP and UDP are forwarded. Other protocols
-  entering the TUN may be dropped. For capture alone, omit `--dns-hijack`,
-  `--dns-upstream` and `--fake-ip`.
+  entering the TUN may be dropped. For capture alone, omit `--dns-hijack`
+  and `--fake-ip`.
 
 ### Standalone DNS forwarding
 

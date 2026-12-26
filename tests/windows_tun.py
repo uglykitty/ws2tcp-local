@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 
 TARGETS = ("203.0.113.7", "2001:db8::7")
-DNS = "192.0.2.200"
 PORT = 40001
 
 
@@ -77,7 +76,7 @@ def check_packets():
 def routes():
     output = subprocess.check_output(["route.exe", "print"])
     return sorted(line.strip() for line in output.splitlines()
-                  if DNS.encode() in line or b"ws2tcp-local" in line
+                  if b"ws2tcp-local" in line
                   or b"198.18.0.1" in line or b"8000::/1" in line)
 
 
@@ -96,7 +95,7 @@ def run(binary):
         threading.Thread(target=router.serve_forever, daemon=True).start()
         args = [binary, "--tun", "--no-http", "--proxy-mode", "global",
                 "--gateway", f"ws://127.0.0.1:{router.server_address[1]}",
-                "--dns-hijack", "--dns-upstream", DNS + ":53", "--fake-ip"]
+                "--dns-hijack", "--fake-ip"]
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "tun.log"
             with log.open("wb") as output:

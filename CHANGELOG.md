@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.13.0 - 2026-12-26
+## 0.13.1 - 2026-12-26
 
 ### Added
 
+- TUN reads system DNS at startup. Fake-IP enables DNS interception automatically.
 - Dual-stack TUN on Linux and Windows with global or rule-based forwarding,
   optional DNS interception and Fake-IP. Windows TUN requires Administrator
   privileges. Use the matching Windows TUN ZIP for the bundled Wintun DLL.

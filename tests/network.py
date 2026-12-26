@@ -1,5 +1,5 @@
 """Run in a disposable rootless Podman container as namespace root.
-Use --network none --device /dev/net/tun --cap-add NET_ADMIN
+Use --dns 127.0.0.1 --network none --device /dev/net/tun --cap-add NET_ADMIN
 --add-host tun-echo.test:127.0.0.1 with iproute2 and ws2tcp-router on PATH.
 """
 import base64
@@ -225,14 +225,14 @@ def test_hijack():
     assert socket.gethostbyname("tun-echo.test") == local
     server = ("203.0.113.53", 53)
     args = ["--tun", "--no-http", "--gateway", "ws://127.0.0.1:18000",
-            "--dns-hijack", "--dns-upstream", "127.0.0.1:5300", "--fake-ip"]
+            "--dns-hijack", "--fake-ip"]
     before = (routes(), rules())
     with (rule_list() as url, socket.socket(type=socket.SOCK_DGRAM) as upstream,
           socket.create_server((local, 18081)) as echo, socket.socket(type=socket.SOCK_DGRAM) as udp):
         args.extend(["--proxy-mode", "auto", "--gfwlist-url", url])
         echo.settimeout(3)
         udp.bind((local, 18081))
-        upstream.bind((local, 5300))
+        upstream.bind((local, 53))
         with service("--bind", local, "--port", "18000", program="ws2tcp-router"), service(*args) as process:
             wait_for(dual_ready, process)
             os.seteuid(1234)

@@ -51,19 +51,14 @@ pub struct Args {
     #[arg(long, requires = "tun")]
     pub tun_address6: Option<std::net::Ipv6Addr>,
 
-    /// Handle TCP and UDP port 53 queries received by TUN.
+    /// Handle TCP and UDP port 53 queries received by TUN using system DNS.
     #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires_all = ["tun", "dns_upstream"])]
+    #[arg(long, requires = "tun")]
     pub dns_hijack: bool,
 
-    /// Real resolver IP:port for intercepted queries and direct Fake-IP destinations.
+    /// Synthesize A and AAAA answers and restore names for routing (implies --dns-hijack).
     #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires = "dns_hijack")]
-    pub dns_upstream: Option<SocketAddr>,
-
-    /// Synthesize A and AAAA answers and restore names for routing.
-    #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires = "dns_hijack")]
+    #[arg(long, requires = "tun")]
     pub fake_ip: bool,
 
     /// Unused IPv4 address for the temporary interface.
@@ -322,13 +317,20 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
-    fn fake_ip_requires_tun_and_an_explicit_dns_upstream() {
-        let mut args = vec!["ws2tcp-local", "--fake-ip", "--dns-hijack"];
-        assert!(Args::try_parse_from(&args).is_err());
-        args.push("--dns-upstream=127.0.0.1:5300");
-        assert!(Args::try_parse_from(&args).is_err());
-        args.push("--tun");
-        assert!(Args::try_parse_from(&args).is_ok());
+    fn tun_dns_is_automatic() {
+        for flag in ["--fake-ip", "--dns-hijack"] {
+            assert!(Args::try_parse_from(["ws2tcp-local", flag]).is_err());
+            assert!(Args::try_parse_from(["ws2tcp-local", "--tun", flag]).is_ok());
+        }
+        assert!(
+            Args::try_parse_from([
+                "ws2tcp-local",
+                "--tun",
+                "--dns-hijack",
+                "--dns-upstream=127.0.0.1:5300"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
