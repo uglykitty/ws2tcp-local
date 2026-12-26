@@ -315,6 +315,37 @@ Or in the TOML configuration:
 insecure = true
 ```
 
+## In-process Linux TUN and standalone DNS forwarding
+
+Run one Local process on Linux, replacing the gateway and destination below.
+
+```sh
+ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --tun-route 192.0.2.9
+```
+
+Requires `/dev/net/tun`, `CAP_NET_ADMIN` and iproute2. The embedded TCP/IP stack feeds
+Core TCP and UDP tunnels directly without tun2socks or a SOCKS5 listener.
+Choose an unused interface address with `--tun-address` (default `198.18.0.1/32`).
+Each `--tun-route` adds one IPv4 host route. Routes disappear with the temporary
+interface on exit. The default route stays intact. Startup checks for conflicts with
+the current gateway or upstream proxy addresses. Keep future addresses outside these routes too.
+
+Explicit TUN destinations always go to the Router. Domain rules apply only to HTTP
+and SOCKS5 clients. Omit `--no-http` to keep HTTP, or set `--socks-listen` to serve
+SOCKS5 alongside TUN. With both listeners disabled, rule downloads are skipped.
+TUN options are currently CLI-only.
+
+To forward explicit UDP and TCP DNS queries to an upstream IP and port, run separately:
+
+```sh
+ws2tcp-local dns --upstream 127.0.0.1:5300
+dig @127.0.0.1 -p 1053 example.org
+```
+
+The loopback listener defaults to `--listen 127.0.0.1:1053`. No system DNS changes,
+port 53 interception or Fake-IP. Upstream requests time out after five seconds.
+Failures drop the UDP query or close the TCP connection.
+
 ## Upstream proxy
 
 When the machine can only reach the network through another proxy server, for

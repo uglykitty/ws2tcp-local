@@ -5,11 +5,14 @@ use anyhow::{Result, anyhow};
 use clap::Parser;
 use tokio::sync::mpsc;
 use tracing::{error, warn};
-use ws2tcp_local_core::{GatewayCheckError, Settings, run_proxy_with_updates};
+use ws2tcp_local_core::{GatewayCheckError, Settings, service::run_with_ingress};
 
 mod cli;
 mod control;
+mod dns;
 mod netstat;
+#[cfg(target_os = "linux")]
+mod tun;
 
 fn init_logging(log_level: Option<&str>) -> Result<()> {
     let filter = match log_level {
@@ -49,16 +52,19 @@ async fn main() -> Result<()> {
     }
 
     if let Some(command) = &args.command {
-        let path = args
-            .control
-            .clone()
-            .or_else(cli::default_control_path)
-            .ok_or_else(|| {
-                anyhow!("this command needs --control PATH, the socket of the running proxy")
-            })?;
-        let path = path.as_path();
+        let control_path = || {
+            args.control
+                .clone()
+                .or_else(cli::default_control_path)
+                .ok_or_else(|| {
+                    anyhow!("this command needs --control PATH, the socket of the running proxy")
+                })
+        };
         return match command {
-            cli::Command::Netstat { json, watch } => netstat::run(path, *json, *watch).await,
+            cli::Command::Dns { listen, upstream } => dns::run(*listen, *upstream).await,
+            cli::Command::Netstat { json, watch } => {
+                netstat::run(&control_path()?, *json, *watch).await
+            }
             cli::Command::Config { action } => {
                 let command = match action {
                     cli::ConfigAction::Get { key: None } => "get".to_owned(),
@@ -67,7 +73,7 @@ async fn main() -> Result<()> {
                         format!("set {} {}", key.name(), value)
                     }
                 };
-                let reply = control::request(path, &command).await?;
+                let reply = control::request(&control_path()?, &command).await?;
                 print!("{reply}");
                 if reply.starts_with("error") {
                     std::process::exit(1);
@@ -75,15 +81,36 @@ async fn main() -> Result<()> {
                 Ok(())
             }
             cli::Command::ResetQuic => {
-                print!("{}", control::request(path, "reset-quic").await?);
+                print!(
+                    "{}",
+                    control::request(&control_path()?, "reset-quic").await?
+                );
                 Ok(())
             }
         };
     }
 
+    #[cfg(target_os = "linux")]
+    let (enable_http, tun_config) = (
+        !args.no_http,
+        args.tun.then(|| {
+            (
+                args.tun_address
+                    .unwrap_or(std::net::Ipv4Addr::new(198, 18, 0, 1)),
+                args.tun_route.clone(),
+            )
+        }),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let enable_http = true;
     let control_path = args.control.clone();
     let basic_auth_from_cli = args.basic_auth.is_some();
     let mut settings = Settings::resolve(args.into())?;
+    #[cfg(target_os = "linux")]
+    if !enable_http && settings.socks_listen.is_none() {
+        // All TUN routes are explicit. No domain rules are needed without proxy listeners.
+        settings.proxy_mode = ws2tcp_local_core::ProxyMode::Global;
+    }
     settings.add_header(
         "User-Agent",
         &format!("ws2tcp-local/{}", env!("CARGO_PKG_VERSION")),
@@ -107,7 +134,7 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    let result = run_proxy_with_updates(
+    let result = run_with_ingress(
         settings,
         async {
             if let Err(err) = tokio::signal::ctrl_c().await {
@@ -116,6 +143,14 @@ async fn main() -> Result<()> {
         },
         mode_updates_rx,
         http3_updates_rx,
+        enable_http,
+        move |_gateway| async move {
+            #[cfg(target_os = "linux")]
+            if let Some((address, routes)) = tun_config {
+                return tun::run(address, routes, _gateway).await;
+            }
+            std::future::pending().await
+        },
     )
     .await;
 

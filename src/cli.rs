@@ -33,6 +33,26 @@ pub struct Args {
     #[arg(long, num_args = 0..=1, default_missing_value = "127.0.0.1:1080")]
     pub socks_listen: Option<SocketAddr>,
 
+    /// Enable in-process TUN forwarding to the gateway (Linux, needs CAP_NET_ADMIN).
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "tun_route")]
+    pub tun: bool,
+
+    /// IPv4 host to route through the gateway. Repeat for more hosts.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "tun")]
+    pub tun_route: Vec<std::net::Ipv4Addr>,
+
+    /// Unused IPv4 address for the temporary interface.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "tun")]
+    pub tun_address: Option<std::net::Ipv4Addr>,
+
+    /// Disable the HTTP listener when using TUN.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "tun", conflicts_with = "listen")]
+    pub no_http: bool,
+
     /// Base WebSocket gateway URL. Example: ws://1.2.3.4:8000. Default: wss://wangguofang.net/tunnel
     #[arg(long)]
     pub gateway: Option<String>,
@@ -108,6 +128,13 @@ pub struct Args {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Forward explicit DNS queries over UDP and TCP without changing system DNS.
+    Dns {
+        #[arg(long, default_value = "127.0.0.1:1053")]
+        listen: SocketAddr,
+        #[arg(long)]
+        upstream: SocketAddr,
+    },
     /// Show the HTTP/3 connections of a running proxy (started with --control), like netstat.
     Netstat {
         /// Print the snapshot as JSON instead of a table.
@@ -253,6 +280,24 @@ mod tests {
     use ws2tcp_local_core::Settings;
 
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tun_requires_explicit_destinations_without_enabling_socks() {
+        for option in ["--tun", "--no-http", "--tun-route=192.0.2.9"] {
+            assert!(Args::try_parse_from(["ws2tcp-local", option]).is_err());
+        }
+        let args = Args::try_parse_from([
+            "ws2tcp-local",
+            "--tun",
+            "--no-http",
+            "--tun-route=192.0.2.9",
+            "--tun-route=192.0.2.10",
+        ])
+        .unwrap();
+        assert!(args.no_http && args.socks_listen.is_none());
+        assert_eq!(args.tun_route.len(), 2);
+    }
 
     #[test]
     fn parses_generate_config_without_gateway() {

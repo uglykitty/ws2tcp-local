@@ -131,6 +131,34 @@ cargo run -- --listen 127.0.0.1:3128 --gateway wss://example.com
 `ws2tcp-local` 会连接 `/router/tcp:<host>:<port>`，反向代理必须把它转发为
 `/tcp:<host>:<port>` 给 `ws2tcp-router`。
 
+## Linux 进程内 TUN 与独立 DNS 转发
+
+在 Linux 上，以下命令只启动一个 Local 进程。请替换网关和目标地址。
+
+```sh
+ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --tun-route 192.0.2.9
+```
+
+需要 `/dev/net/tun`、`CAP_NET_ADMIN` 和 iproute2。内置的用户态 TCP/IP 协议栈直接
+使用 Core 的 TCP、UDP 隧道，无需 tun2socks 或内部 SOCKS5 端口。
+默认接口地址为 `198.18.0.1/32`，可用 `--tun-address` 指定空闲地址。
+每个 `--tun-route` 添加一条 IPv4 主机路由，随临时接口一起释放，不更改默认路由。
+启动时会检查当前网关或上游代理地址是否与 TUN 冲突。若地址可能变化，请确保所有出口地址均在路由之外。
+
+显式指定的 TUN 目标始终发往 Router。域名分流仅用于 HTTP 和 SOCKS5 入口。
+省略 `--no-http` 可保留 HTTP 代理，配置 `--socks-listen` 可同时提供 SOCKS5 服务。
+两个入口都关闭时跳过域名规则下载。TUN 选项目前只支持命令行。
+
+独立 DNS 服务仅转发显式发往回环监听地址的 UDP 和 TCP 查询。请指定上游 IP 和端口：
+
+```sh
+ws2tcp-local dns --upstream 127.0.0.1:5300
+dig @127.0.0.1 -p 1053 example.org
+```
+
+默认监听 `127.0.0.1:1053`，可用 `--listen` 修改。不改系统 DNS，不劫持 53 端口，不生成 Fake-IP。
+上游超时为 5 秒，失败时丢弃 UDP 查询或关闭 TCP 连接。
+
 ## 配置文件
 
 支持 TOML 配置文件：
