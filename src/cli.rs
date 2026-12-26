@@ -33,19 +33,20 @@ pub struct Args {
     #[arg(long, num_args = 0..=1, default_missing_value = "127.0.0.1:1080")]
     pub socks_listen: Option<SocketAddr>,
 
-    /// Enable in-process TUN forwarding to the gateway (Linux, needs CAP_NET_ADMIN).
+    /// Capture IPv4 and IPv6 traffic from other UIDs (Linux, CAP_NET_ADMIN).
+    /// Use --proxy-mode to choose how captured traffic is forwarded.
     #[cfg(target_os = "linux")]
-    #[arg(long, requires = "tun_targets")]
+    #[arg(long)]
     pub tun: bool,
 
-    /// Route non-local IPv4 traffic from other UIDs through TUN.
+    /// IPv6 address for the temporary interface (default fd53:7773:3274::1).
     #[cfg(target_os = "linux")]
-    #[arg(long, requires = "tun", group = "tun_targets")]
-    pub tun_global: bool,
+    #[arg(long, requires = "tun")]
+    pub tun_address6: Option<std::net::Ipv6Addr>,
 
-    /// Handle TCP and UDP port 53 queries received by global TUN.
+    /// Handle TCP and UDP port 53 queries received by TUN.
     #[cfg(target_os = "linux")]
-    #[arg(long, requires_all = ["tun_global", "dns_upstream"])]
+    #[arg(long, requires_all = ["tun", "dns_upstream"])]
     pub dns_hijack: bool,
 
     /// Real resolver IP:port for intercepted queries and direct Fake-IP destinations.
@@ -53,15 +54,10 @@ pub struct Args {
     #[arg(long, requires = "dns_hijack")]
     pub dns_upstream: Option<SocketAddr>,
 
-    /// Synthesize IPv4 answers from 198.18.0.0/15 and restore names for routing.
+    /// Synthesize A and AAAA answers and restore names for routing.
     #[cfg(target_os = "linux")]
     #[arg(long, requires = "dns_hijack")]
     pub fake_ip: bool,
-
-    /// IPv4 host to route through the gateway. Repeat for more hosts.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires = "tun", group = "tun_targets")]
-    pub tun_route: Vec<std::net::Ipv4Addr>,
 
     /// Unused IPv4 address for the temporary interface.
     #[cfg(target_os = "linux")]
@@ -110,7 +106,12 @@ pub struct Args {
     #[arg(long = "gfwlist-url", value_name = "URL")]
     pub gfwlist_urls: Vec<String>,
 
-    /// Proxy mode: auto uses gfwlist rules, global proxies every request. Default: auto.
+    /// Forwarding policy. global sends traffic to Router, auto uses domain rules.
+    #[cfg_attr(
+        target_os = "linux",
+        doc = "Default: auto without --tun, global with --tun."
+    )]
+    #[cfg_attr(not(target_os = "linux"), doc = "Default: auto.")]
     #[arg(long)]
     pub proxy_mode: Option<CliProxyMode>,
 
@@ -303,35 +304,24 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn tun_requires_explicit_destinations_without_enabling_socks() {
-        for option in ["--tun", "--no-http", "--tun-route=192.0.2.9"] {
-            assert!(Args::try_parse_from(["ws2tcp-local", option]).is_err());
+    fn tun_always_captures_both_families_without_a_scope_option() {
+        let args = Args::try_parse_from(["ws2tcp-local", "--tun", "--no-http"]).unwrap();
+        assert!(args.tun && args.no_http && args.socks_listen.is_none());
+        for option in ["--tun-global", "--tun-route=192.0.2.9", "--tun-scope=all"] {
+            assert!(Args::try_parse_from(["ws2tcp-local", "--tun", option]).is_err());
         }
-        let args = Args::try_parse_from([
-            "ws2tcp-local",
-            "--tun",
-            "--no-http",
-            "--tun-route=192.0.2.9",
-            "--tun-route=192.0.2.10",
-        ])
-        .unwrap();
-        assert!(args.no_http && args.socks_listen.is_none());
-        assert_eq!(args.tun_route.len(), 2);
+        assert!(Args::try_parse_from(["ws2tcp-local", "--no-http"]).is_err());
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn global_tun_dns_requires_explicit_upstream_and_excludes_host_routes() {
-        let mut args = vec!["ws2tcp-local", "--tun", "--tun-global"];
-        assert!(Args::try_parse_from(&args).is_ok());
-        args.push("--fake-ip");
-        assert!(Args::try_parse_from(&args).is_err());
-        args.push("--dns-hijack");
+    fn fake_ip_requires_tun_and_an_explicit_dns_upstream() {
+        let mut args = vec!["ws2tcp-local", "--fake-ip", "--dns-hijack"];
         assert!(Args::try_parse_from(&args).is_err());
         args.push("--dns-upstream=127.0.0.1:5300");
-        assert!(Args::try_parse_from(&args).is_ok());
-        args.push("--tun-route=192.0.2.9");
         assert!(Args::try_parse_from(&args).is_err());
+        args.push("--tun");
+        assert!(Args::try_parse_from(&args).is_ok());
     }
 
     #[test]

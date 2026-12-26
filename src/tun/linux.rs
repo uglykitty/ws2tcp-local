@@ -1,7 +1,7 @@
 use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
-    net::Ipv4Addr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     process::Command,
 };
@@ -18,12 +18,7 @@ fn ip(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn open(
-    address: Ipv4Addr,
-    routes: &[Ipv4Addr],
-    global: bool,
-    fake_ip: bool,
-) -> Result<Device> {
+pub(super) fn open(address: Ipv4Addr, address6: Ipv6Addr, fake_ip: bool) -> Result<Device> {
     ensure!(
         !address.is_unspecified()
             && !address.is_loopback()
@@ -31,22 +26,22 @@ pub(super) fn open(
             && !address.is_broadcast(),
         "invalid TUN address {address}"
     );
-    for &dst in routes {
-        ensure!(
-            !dst.is_unspecified()
-                && !dst.is_loopback()
-                && !dst.is_multicast()
-                && !dst.is_broadcast()
-                && dst != address,
-            "invalid TUN destination {dst}"
-        );
-    }
+    ensure!(
+        !address6.is_unspecified()
+            && !address6.is_loopback()
+            && !address6.is_multicast()
+            && !address6.is_unicast_link_local()
+            && address6.to_ipv4_mapped().is_none(),
+        "invalid IPv6 TUN address {address6}"
+    );
     if fake_ip {
-        let conflicts = inspect(&["route", "show", "table", "all", "root", "198.18.0.0/15"])?;
-        ensure!(
-            conflicts.is_empty(),
-            "Fake-IP pool overlaps existing IPv4 routes"
-        );
+        for (family, prefix) in [("-4", "198.18.0.0/15"), ("-6", super::fake::PREFIX6)] {
+            let conflicts = inspect(family, &["route", "show", "table", "all", "root", prefix])?;
+            ensure!(
+                conflicts.is_empty(),
+                "Fake-IP pool {prefix} overlaps existing routes"
+            );
+        }
     }
     let tun = OpenOptions::new()
         .custom_flags(libc::O_NONBLOCK)
@@ -68,15 +63,24 @@ pub(super) fn open(
         .map(|&c| c as u8 as char)
         .collect();
     ip(&["addr", "add", &format!("{address}/32"), "dev", &name])?;
+    ip(&["link", "set", "dev", &name, "addrgenmode", "none"])?;
     ip(&["link", "set", "dev", &name, "mtu", "1500", "up"])?;
-    for dst in routes {
-        ip(&["route", "add", &format!("{dst}/32"), "dev", &name])?;
-    }
-    // Closing the last descriptor removes this nonpersistent interface and its routes.
+    ip(&[
+        "-6",
+        "addr",
+        "add",
+        &format!("{address6}/128"),
+        "dev",
+        &name,
+        "nodad",
+        "noprefixroute",
+    ])?;
+    // Each policy owns its rules. Failure on the second family rolls back the first.
     let device = AsyncFd::new(tun)?;
-    let policy = global
-        .then(|| Policy::install(&name, address))
-        .transpose()?;
+    let policy = [
+        Policy::install(&name, address.into())?,
+        Policy::install(&name, address6.into())?,
+    ];
     Ok(Device {
         _policy: policy,
         device,
@@ -84,7 +88,7 @@ pub(super) fn open(
 }
 
 pub(super) struct Device {
-    _policy: Option<Policy>,
+    _policy: [Policy; 2],
     device: AsyncFd<File>,
 }
 
@@ -104,23 +108,38 @@ impl super::PacketDevice for Device {
 
 const TABLE: &str = "20265";
 
-fn inspect(args: &[&str]) -> Result<Vec<serde_json::Value>> {
+fn family(address: IpAddr) -> (&'static str, u8) {
+    if address.is_ipv6() {
+        ("-6", 128)
+    } else {
+        ("-4", 32)
+    }
+}
+
+fn inspect(family: &str, args: &[&str]) -> Result<Vec<serde_json::Value>> {
     let out = Command::new("ip")
-        .args(["-4", "-j", "-N"])
+        .args([family, "-j", "-N"])
         .args(args)
         .output()?;
-    ensure!(out.status.success(), "cannot inspect IPv4 routing state");
+    ensure!(
+        out.status.success(),
+        "cannot inspect {family} routing state"
+    );
     Ok(serde_json::from_slice(&out.stdout)?)
 }
 
 // Keep the local table first. The service UID bypasses interception, including
 // resolver lookups, QUIC, rule downloads and new addresses after DNS rotation.
-struct Policy(Vec<Vec<String>>);
+struct Policy {
+    family: &'static str,
+    rules: Vec<Vec<String>>,
+}
 
 impl Policy {
-    fn install(name: &str, address: Ipv4Addr) -> Result<Self> {
-        let rules = inspect(&["rule", "show"])?;
-        let routes = inspect(&["route", "show", "table", "all"])?;
+    fn install(name: &str, address: IpAddr) -> Result<Self> {
+        let (family, bits) = family(address);
+        let rules = inspect(family, &["rule", "show"])?;
+        let routes = inspect(family, &["route", "show", "table", "all"])?;
         // SAFETY: geteuid takes no arguments and does not modify process state.
         let uid = unsafe { libc::geteuid() };
         let in_table = |r: &serde_json::Value| r["table"] == TABLE || r["table"] == 20265;
@@ -147,9 +166,12 @@ impl Policy {
             ensure!(!stale[index], "duplicate TUN policy rule");
             stale[index] = true;
         }
-        let mut policy = Self(Vec::new());
+        let mut policy = Self {
+            family,
+            rules: Vec::new(),
+        };
         ip(&[
-            "-4",
+            family,
             "route",
             "add",
             "table",
@@ -167,7 +189,7 @@ impl Policy {
                 "priority",
                 "8999",
                 "from",
-                &format!("{address}/32"),
+                &format!("{address}/{bits}"),
                 "lookup",
                 TABLE,
             ],
@@ -191,17 +213,18 @@ impl Policy {
     fn add(&mut self, exists: bool, args: &[&str]) -> Result<()> {
         let args = [args, &["protocol", "247"]].concat();
         if !exists {
-            ip(&[&["-4", "rule", "add"][..], &args].concat())?;
+            ip(&[&[self.family, "rule", "add"][..], &args].concat())?;
         }
-        self.0.push(args.iter().map(|s| s.to_string()).collect());
+        self.rules
+            .push(args.iter().map(|s| s.to_string()).collect());
         Ok(())
     }
 }
 
 impl Drop for Policy {
     fn drop(&mut self) {
-        for rule in self.0.iter().rev() {
-            let mut args = vec!["-4", "rule", "del"];
+        for rule in self.rules.iter().rev() {
+            let mut args = vec![self.family, "rule", "del"];
             args.extend(rule.iter().map(String::as_str));
             if let Err(err) = ip(&args) {
                 tracing::warn!(%err, "failed to remove TUN policy rule");

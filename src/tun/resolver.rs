@@ -6,7 +6,7 @@ use hickory_proto::{
     rr::{Name, RData, RecordType},
 };
 use std::{
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -22,19 +22,25 @@ pub(super) struct Resolver {
 }
 
 impl Resolver {
-    pub fn new(upstream: SocketAddr, fake_ip: bool, address: Ipv4Addr) -> Result<Self> {
+    pub fn new(
+        upstream: SocketAddr,
+        fake_ip: bool,
+        address: Ipv4Addr,
+        address6: Ipv6Addr,
+    ) -> Result<Self> {
         let ip = upstream.ip().to_canonical();
         ensure!(
             upstream.port() != 0
                 && !ip.is_unspecified()
                 && !ip.is_multicast()
                 && ip != address
+                && ip != address6
                 && !(fake_ip && fake::contains(ip)),
             "invalid TUN DNS upstream"
         );
         Ok(Self {
             upstream,
-            pool: fake_ip.then(|| Arc::new(Mutex::new(Pool::new(address)))),
+            pool: fake_ip.then(|| Arc::new(Mutex::new(Pool::new(address, address6)))),
         })
     }
 
@@ -78,7 +84,12 @@ impl Resolver {
     }
 
     // Direct connections must never ask the intercepted resolver for a synthesized address.
-    pub async fn real_ip(&self, host: &str) -> Result<Ipv4Addr> {
+    pub async fn real_ip(&self, host: &str, ipv6: bool) -> Result<IpAddr> {
+        let kind = if ipv6 {
+            RecordType::AAAA
+        } else {
+            RecordType::A
+        };
         timeout(WAIT, async {
             let mut name = Name::from_ascii(format!("{host}."))?;
             for _ in 0..8 {
@@ -86,7 +97,7 @@ impl Resolver {
                 request
                     .set_id(rand::random())
                     .set_recursion_desired(true)
-                    .add_query(Query::query(name.clone(), RecordType::A));
+                    .add_query(Query::query(name.clone(), kind));
                 let wire = request.to_vec()?;
                 let mut reply = Message::from_vec(&dns::exchange_udp(self.upstream, &wire).await?)?;
                 if reply.truncated() {
@@ -104,12 +115,21 @@ impl Resolver {
                         continue;
                     }
                     match rr.data() {
-                        Some(RData::A(ip)) if !fake::contains(ip.0.into()) => return Ok(ip.0),
+                        Some(RData::A(ip)) if !ipv6 && !fake::contains(ip.0.into()) => {
+                            return Ok(ip.0.into());
+                        }
+                        Some(RData::AAAA(ip))
+                            if ipv6
+                                && !fake::contains(ip.0.into())
+                                && ip.0.to_ipv4_mapped().is_none() =>
+                        {
+                            return Ok(ip.0.into());
+                        }
                         Some(RData::CNAME(alias)) => name = alias.0.clone(),
                         _ => {}
                     }
                 }
-                ensure!(name != original, "no real IPv4 answer for {host}");
+                ensure!(name != original, "no real {kind} answer for {host}");
             }
             bail!("too many DNS aliases")
         })

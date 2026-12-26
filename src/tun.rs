@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use netstack_smoltcp::StackBuilder;
 use std::{
     collections::HashMap,
-    net::{Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
 };
 use tokio::{sync::mpsc, task::JoinSet};
 use ws2tcp_local_core::service::{GatewayForwarder, TunTarget};
@@ -22,10 +22,11 @@ trait PacketDevice {
 const MAX_FLOWS: usize = 1024;
 type Flow = (SocketAddr, SocketAddr);
 
+pub const DEFAULT_V6: Ipv6Addr = Ipv6Addr::new(0xfd53, 0x7773, 0x3274, 0, 0, 0, 0, 1);
+
 pub struct Config {
     pub address: Ipv4Addr,
-    pub routes: Vec<Ipv4Addr>,
-    pub global: bool,
+    pub address6: Ipv6Addr,
     pub upstream: Option<SocketAddr>,
     pub fake_ip: bool,
 }
@@ -33,32 +34,28 @@ pub struct Config {
 pub async fn run(config: Config, gateway: GatewayForwarder) -> Result<()> {
     let Config {
         address,
-        routes,
-        global,
+        address6,
         upstream,
         fake_ip,
     } = config;
     let resolver = upstream
-        .map(|server| Resolver::new(server, fake_ip, address))
+        .map(|server| Resolver::new(server, fake_ip, address, address6))
         .transpose()?;
     for hop in gateway.next_hops().await? {
-        if let std::net::IpAddr::V4(ip) = hop.ip().to_canonical() {
-            ensure!(
-                ip != address && !routes.contains(&ip) && !(fake_ip && fake::contains(ip.into())),
-                "TUN would capture gateway or upstream {ip}"
-            );
-        }
+        let ip = hop.ip().to_canonical();
+        ensure!(
+            ip != address && ip != address6 && !(fake_ip && fake::contains(ip)),
+            "TUN would capture gateway or upstream {ip}"
+        );
     }
-    let dev = linux::open(address, &routes, global, fake_ip)?;
-    tracing::info!(%address, ?routes, global, "TUN forwarding to gateway");
-    serve(dev, gateway, global, resolver).await
+    let dev = linux::open(address, address6, fake_ip)?;
+    tracing::info!(%address, %address6, "dual-stack TUN ready");
+    serve(dev, gateway, resolver).await
 }
 
-// Explicit host routes always proxy. Global capture can also send traffic direct,
-// because the platform excludes our outbound sockets from capture.
+// Both address families apply the same forwarding policy after restoring the name.
 async fn target(
     gateway: &GatewayForwarder,
-    global: bool,
     dst: SocketAddr,
     resolver: Option<&Resolver>,
     name: Option<&str>,
@@ -69,11 +66,11 @@ async fn target(
         }
         let ip = resolver
             .context("missing DNS upstream")?
-            .real_ip(host)
+            .real_ip(host, dst.is_ipv6())
             .await?;
-        return Ok(TunTarget::Direct(SocketAddr::new(ip.into(), dst.port())));
+        return Ok(TunTarget::Direct(SocketAddr::new(ip, dst.port())));
     }
-    if global && !gateway.should_proxy(&dst.ip().to_string()) {
+    if !gateway.should_proxy(&dst.ip().to_string()) {
         return Ok(TunTarget::Direct(dst));
     }
     Ok(TunTarget::Gateway(dst))
@@ -82,7 +79,6 @@ async fn target(
 async fn serve(
     dev: impl PacketDevice,
     gateway: GatewayForwarder,
-    global: bool,
     resolver: Option<Resolver>,
 ) -> Result<()> {
     let (stack, runner, udp, tcp) = StackBuilder::default()
@@ -146,7 +142,7 @@ async fn serve(
                                 return dns.tcp(stream).await;
                             }
                             let lease = dns.as_ref().map(|d| d.lease(dst)).transpose()?.flatten();
-                            let route = target(&gateway, global, dst, dns.as_ref(), lease.as_deref()).await?;
+                            let route = target(&gateway, dst, dns.as_ref(), lease.as_deref()).await?;
                             gateway.tcp(stream, route).await
                         }.await;
                         (None, result)
@@ -180,7 +176,7 @@ async fn serve(
                     tasks.spawn(async move {
                         let result = async {
                             let lease = dns.as_ref().map(|d| d.lease(dst)).transpose()?.flatten();
-                            let route = target(&gateway, global, dst, dns.as_ref(), lease.as_deref()).await?;
+                            let route = target(&gateway, dst, dns.as_ref(), lease.as_deref()).await?;
                             gateway.udp(route, inbound, |bytes| async {
                                 tx.send((bytes, dst, src)).await?;
                                 Ok(())

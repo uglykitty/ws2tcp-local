@@ -317,36 +317,36 @@ insecure = true
 
 ## In-process Linux TUN and standalone DNS forwarding
 
-Run one Local process on Linux, replacing the gateway and destination below.
+On Linux, `--tun` captures both IPv4 and IPv6. Choose the outgoing path with
+`--proxy-mode`. Use a dedicated service account. Capture affects other users
+in the same network namespace, including LAN traffic.
+
+| Options | Input | Forwarding |
+| --- | --- | --- |
+| `--proxy-mode auto` | HTTP, optional SOCKS5 | Rules |
+| `--proxy-mode global` | HTTP, optional SOCKS5 | Router |
+| `--tun --proxy-mode auto` | Dual-stack TUN, optional proxy ports | Rules |
+| `--tun --proxy-mode global` | Dual-stack TUN, optional proxy ports | Router |
+
+Without a CLI or config setting, the policy defaults to `global` with TUN and
+`auto` otherwise. Use `--no-http` to disable HTTP or `--socks-listen` to enable
+SOCKS5. TUN options are CLI-only. Replace the gateway and resolver below.
 
 ```sh
-ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --tun-route 192.0.2.9
-```
+# Forward captured traffic through the Router
+ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --proxy-mode global
 
-Requires `/dev/net/tun`, `CAP_NET_ADMIN` and iproute2. The embedded TCP/IP stack feeds
-Core TCP and UDP tunnels directly without tun2socks or a SOCKS5 listener.
-Choose an unused interface address with `--tun-address` (default `198.18.0.1/32`).
-Each `--tun-route` adds one IPv4 host route. Routes disappear with the temporary
-interface on exit. The default route stays intact. Startup checks for conflicts with
-the current gateway or upstream proxy addresses. Keep future addresses outside these routes too.
-
-Explicit host routes always go to the Router. Omit `--no-http` to keep HTTP, or
-set `--socks-listen` to serve SOCKS5 alongside TUN. TUN options are CLI-only.
-
-### Global IPv4 capture and Fake-IP
-
-Use a dedicated service account. This affects other users in the same network
-namespace, including LAN traffic. Replace the sample gateway and DNS resolver.
-
-```sh
-ws2tcp-local --gateway wss://example.com/tunnel --tun --tun-global --no-http \
+# Restore names with Fake-IP and select Router or direct by domain
+ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
   --proxy-mode auto --dns-hijack --dns-upstream 192.0.2.53:53 --fake-ip
 ```
 
-- Choose either `--tun-global` or `--tun-route`. Global capture defaults to
-  `global` proxy mode for TCP and UDP. In `auto` mode, rules match restored
-  names or literal IPs. Unmatched targets and rule-load failures go direct.
-- Linux uses IPv4 policy table 20265 and priorities 8999 and 9000. Local
+- Requires `/dev/net/tun`, `CAP_NET_ADMIN`, iproute2 and IPv6 support.
+  Setup rolls back if either family fails. The defaults for `--tun-address`
+  and `--tun-address6` are `198.18.0.1/32` and `fd53:7773:3274::1/128`.
+- In `auto` mode, rules match restored names or literal IPs. Unmatched
+  targets and rule-load failures go direct.
+- Linux uses policy table 20265 and priorities 8999 and 9000 for each family. Local
   destinations, higher-priority rules and ordinary outbound sockets owned by
   the service UID keep their original paths. **Other applications under the
   same UID bypass capture too.** Normal shutdown removes the rules. After a
@@ -356,13 +356,13 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --tun-global --no-http \
   Supply a directly reachable `--dns-upstream` that will not forward back into
   TUN. Resolver sockets connect directly. System DNS settings stay intact.
   Loopback queries, DoH and DoT are not rewritten.
-- `--fake-ip` requires DNS interception. Ordinary A queries receive addresses
-  in `198.18.0.0/15` with a 60-second TTL. Mappings last ten minutes and stay
-  pinned during active flows. Known addresses support PTR. AAAA, HTTPS and
+- `--fake-ip` requires DNS interception. A and AAAA queries use `198.18.0.0/15`
+  and `fd53:7773:3274::/111` respectively with a 60-second TTL. Mappings last ten minutes and stay
+  pinned during active flows. Known addresses support PTR. HTTPS and
   SVCB receive empty answers. Single-label names, local names and other types
   go upstream. Mappings live in memory. Clear client DNS caches after restart.
   Unknown virtual addresses are rejected.
-- IPv6 remains outside capture. Only TCP and UDP are forwarded. Other protocols
+- Only TCP and UDP are forwarded. Other protocols
   entering the TUN may be dropped. For capture alone, omit `--dns-hijack`,
   `--dns-upstream` and `--fake-ip`.
 

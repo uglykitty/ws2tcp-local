@@ -1,7 +1,7 @@
-//! IPv4 DNS synthesis. A live flow retains its name lease until the flow exits.
+//! Dual-stack DNS synthesis. A live flow retains its name lease until the flow exits.
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -11,7 +11,7 @@ use hickory_proto::{
     op::{Message, MessageType, OpCode, ResponseCode},
     rr::{
         DNSClass, Name, RData, Record, RecordType,
-        rdata::{A, PTR},
+        rdata::{A, AAAA, PTR},
     },
 };
 
@@ -20,8 +20,24 @@ const SIZE: u32 = 1 << 17;
 const TTL: u32 = 60;
 const RETENTION: Duration = Duration::from_secs(600);
 
+pub(super) const PREFIX6: &str = "fd53:7773:3274::/111";
+const BASE6: u128 = Ipv6Addr::new(0xfd53, 0x7773, 0x3274, 0, 0, 0, 0, 0).to_bits();
+
+// Both families use the same 17-bit index so a domain has one lease.
+fn key(ip: IpAddr) -> Option<Ipv4Addr> {
+    let offset = match ip.to_canonical() {
+        IpAddr::V4(ip) => u128::from(u32::from(ip).wrapping_sub(BASE)),
+        IpAddr::V6(ip) => u128::from(ip).wrapping_sub(BASE6),
+    };
+    (offset < u128::from(SIZE)).then(|| Ipv4Addr::from(BASE + offset as u32))
+}
+
+fn paired(ip: Ipv4Addr) -> Ipv6Addr {
+    Ipv6Addr::from(BASE6 + u128::from(u32::from(ip) - BASE))
+}
+
 pub(super) fn contains(ip: IpAddr) -> bool {
-    matches!(ip.to_canonical(), IpAddr::V4(v4) if u32::from(v4).wrapping_sub(BASE) < SIZE)
+    key(ip).is_some()
 }
 
 struct Lease {
@@ -31,15 +47,17 @@ struct Lease {
 
 pub(super) struct Pool {
     interface: Ipv4Addr,
+    interface6: Ipv6Addr,
     next: u32,
     by_name: HashMap<String, Ipv4Addr>,
     leases: HashMap<Ipv4Addr, Lease>,
 }
 
 impl Pool {
-    pub fn new(interface: Ipv4Addr) -> Self {
+    pub fn new(interface: Ipv4Addr, interface6: Ipv6Addr) -> Self {
         Self {
             interface,
+            interface6,
             next: rand::random_range(1..SIZE - 1),
             by_name: HashMap::new(),
             leases: HashMap::new(),
@@ -54,7 +72,7 @@ impl Pool {
         for _ in 1..SIZE - 1 {
             let ip = Ipv4Addr::from(BASE + self.next);
             self.next = self.next % (SIZE - 2) + 1;
-            if ip == self.interface {
+            if ip == self.interface || paired(ip) == self.interface6 {
                 continue;
             }
             if let Some(old) = self.leases.get(&ip) {
@@ -77,7 +95,7 @@ impl Pool {
     }
 
     pub fn lookup(&self, ip: IpAddr) -> Option<Arc<str>> {
-        let IpAddr::V4(ip) = ip else { return None };
+        let ip = key(ip)?;
         let lease = self.leases.get(&ip)?;
         (lease.until > Instant::now() || Arc::strong_count(&lease.name) > 1)
             .then(|| lease.name.clone())
@@ -114,19 +132,24 @@ impl Pool {
             .set_recursion_available(true)
             .add_query(q.clone());
         let answer = match q.query_type() {
-            RecordType::A => match self.allocate(&host, Instant::now()) {
+            RecordType::A | RecordType::AAAA => match self.allocate(&host, Instant::now()) {
+                Some(ip) if q.query_type() == RecordType::AAAA => {
+                    Some(RData::AAAA(AAAA(paired(ip))))
+                }
                 Some(ip) => Some(RData::A(A(ip))),
                 None => {
                     reply.set_response_code(ResponseCode::ServFail);
                     None
                 }
             },
-            RecordType::AAAA | RecordType::HTTPS | RecordType::SVCB => None,
+            RecordType::HTTPS | RecordType::SVCB => None,
             RecordType::PTR => {
                 let Ok(net) = name.parse_arpa_name() else {
                     return Ok(None);
                 };
-                if net.prefix_len() != 32 || !contains(net.addr()) {
+                if net.prefix_len() != if net.addr().is_ipv4() { 32 } else { 128 }
+                    || !contains(net.addr())
+                {
                     return Ok(None);
                 }
                 match self.lookup(net.addr()) {
@@ -165,7 +188,7 @@ mod tests {
 
     #[test]
     fn active_lease_survives_expiry_then_recycles_both_indexes() {
-        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1));
+        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1), super::super::DEFAULT_V6);
         pool.next = 1;
         let now = Instant::now();
         let ip = pool.allocate("first.test", now).unwrap();
@@ -183,7 +206,7 @@ mod tests {
 
     #[test]
     fn stable_addresses_and_reverse_queries() {
-        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1));
+        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1), super::super::DEFAULT_V6);
         let reply = ask(&mut pool, "One.Test.", RecordType::A).unwrap();
         let Some(RData::A(A(ip))) = reply.answers()[0].data() else {
             panic!()
@@ -191,6 +214,13 @@ mod tests {
         assert!(contains((*ip).into()));
         ask(&mut pool, "one.test", RecordType::A).unwrap();
         assert_eq!(pool.leases.len(), 1);
+        let reply6 = ask(&mut pool, "one.test", RecordType::AAAA).unwrap();
+        let Some(RData::AAAA(AAAA(ip6))) = reply6.answers()[0].data() else {
+            panic!()
+        };
+        assert_eq!(*ip6, paired(*ip));
+        let ptr6 = ask(&mut pool, &Name::from(*ip6).to_ascii(), RecordType::PTR).unwrap();
+        assert_eq!(ptr6.answers()[0].data().unwrap().to_string(), "one.test.");
         let reverse = Name::from(*ip).to_ascii();
         let ptr = ask(&mut pool, &reverse, RecordType::PTR).unwrap();
         assert_eq!(ptr.answers()[0].data().unwrap().to_string(), "one.test.");
@@ -200,8 +230,8 @@ mod tests {
 
     #[test]
     fn suppress_hints_forward_local_names_and_reject_malformed_queries() {
-        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1));
-        for kind in [RecordType::AAAA, RecordType::HTTPS, RecordType::SVCB] {
+        let mut pool = Pool::new(Ipv4Addr::from(BASE + 1), super::super::DEFAULT_V6);
+        for kind in [RecordType::HTTPS, RecordType::SVCB] {
             let reply = ask(&mut pool, "one.test.", kind).unwrap();
             assert!(reply.answers().is_empty());
             assert_eq!(reply.response_code(), ResponseCode::NoError);

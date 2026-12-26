@@ -97,8 +97,7 @@ async fn main() -> Result<()> {
             address: args
                 .tun_address
                 .unwrap_or(std::net::Ipv4Addr::new(198, 18, 0, 1)),
-            routes: args.tun_route.clone(),
-            global: args.tun_global,
+            address6: args.tun_address6.unwrap_or(tun::DEFAULT_V6),
             upstream: args.dns_upstream,
             fake_ip: args.fake_ip,
         }),
@@ -109,7 +108,7 @@ async fn main() -> Result<()> {
     let basic_auth_from_cli = args.basic_auth.is_some();
     let default_mode = ws2tcp_local_core::ProxyMode::Auto;
     #[cfg(target_os = "linux")]
-    let default_mode = if args.tun_global || (args.no_http && args.socks_listen.is_none()) {
+    let default_mode = if args.tun {
         ws2tcp_local_core::ProxyMode::Global
     } else {
         default_mode
