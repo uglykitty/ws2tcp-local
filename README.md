@@ -359,19 +359,10 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
    routes. Test in an isolated VM with
    `python tests/windows_tun.py target/release/ws2tcp-local.exe`.
 
-Windows adds two /1 routes per family. More-specific routes, including most
-LANs, stay on their original interfaces. Existing /1 routes cause startup to
-fail. Gateway (or upstream proxy) and DNS upstream IPs bypass capture for
-**all processes**, including other connections to the same IP. Direct flows
-use the uplink detected at startup. Restart after changing networks or if
-the gateway address changes. Keep a route to your management host when
-testing remotely. A forced kill may leave temporary host routes for up to
-two minutes.
-
-System DNS settings stay unchanged. For Fake-IP, direct client DNS queries
-to a destination routed through Wintun, e.g. `198.18.0.2` with default
-addresses. The system resolver is detected before routes are installed.
-Queries to an on-link LAN resolver normally bypass TUN.
+In `auto` mode Windows routes only the Fake-IP pools through Wintun.
+`global` adds two /1 routes per family with exceptions for the gateway and upstream DNS.
+Wintun uses DNS peer `198.18.0.2`. Physical adapter DNS settings stay unchanged.
+Restart after changing networks and keep a route to your management host.
 
 ### Linux setup and shared behavior
 
@@ -380,8 +371,11 @@ Queries to an on-link LAN resolver normally bypass TUN.
   restrict execution to that account and run `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local` after each installation.
   Setup rolls back if either family fails. The defaults for `--tun-address`
   and `--tun-address6` are `198.18.0.1/32` and `fd53:7773:3274::1/128`.
-- In `auto` mode, rules match restored names or literal IPs. Unmatched
-  targets and rule-load failures go direct.
+- In `auto` mode only domains matching proxy rules receive Fake-IP answers.
+  Other queries use upstream DNS. Real IPs go direct. In `global` mode captured
+  real IPs also use the Router. Existing Fake-IP mappings keep using the Router until expiry.
+- Linux `auto` routes only the two Fake-IP pools through TUN. Point client DNS at
+  `198.18.0.2` to apply domain rules. LAN and WireGuard routes stay in effect.
 - Linux uses policy table 20265 and priorities 8999 and 9000 for each family. Local
   destinations, higher-priority rules and ordinary outbound sockets owned by
   the service UID keep their original paths. **Other applications under the
@@ -390,11 +384,11 @@ Queries to an on-link LAN resolver normally bypass TUN.
   interface address can reuse the tagged rules.
 - TUN automatically enables Fake-IP and intercepts UDP and TCP port 53 packets entering TUN.
   The first valid system DNS server is selected at startup. DNS interception
-  fails explicitly if none is available. System DNS settings stay intact.
+  fails explicitly if none is available. Linux system DNS settings stay intact.
   Loopback queries, DoH and DoT are not rewritten.
 - Fake-IP A and AAAA queries use `198.18.0.0/15`
   and `fd53:7773:3274::/111` respectively with a 60-second TTL. Mappings last ten minutes and stay
-  pinned during active flows. Known addresses support PTR. HTTPS and
+  pinned during active flows. Known addresses support PTR. For synthesized names, HTTPS and
   SVCB receive empty answers. Single-label names, local names and other types
   go upstream. Mappings live in memory. Clear client DNS caches after restart.
   Unknown virtual addresses are rejected.

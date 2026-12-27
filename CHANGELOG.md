@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0 - 2026-12-27
+
+### Changed
+
+- TUN auto mode now returns Fake-IP answers only for proxy domains. Linux and Windows keep real IP traffic on system routes, including LAN and WireGuard traffic.
+- Linux users should point client DNS at `198.18.0.2` for domain routing. Switching to global mode adds default routes without losing active Fake-IP mappings.
+- Intercepted DNS queries log the domain, record type, response source and latency.
+
 ## 0.14.0 - 2026-12-27
 
 ### Changed

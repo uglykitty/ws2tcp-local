@@ -223,7 +223,7 @@ def test_hijack():
     # Podman --add-host tun-echo.test:127.0.0.1 makes this resolvable only
     # by the real Router. The mock DNS upstream below never returns it.
     assert socket.gethostbyname("tun-echo.test") == local
-    server = ("203.0.113.53", 53)
+    server = ("198.18.0.2", 53)
     args = ["--tun", "--no-http", "--gateway", "ws://127.0.0.1:18000"]
     before = (routes(), rules())
     with (rule_list() as url, socket.socket(type=socket.SOCK_DGRAM) as upstream,
@@ -251,14 +251,14 @@ def test_hijack():
                     assert answer6[6:8] == b"\0\1"
                     target6 = (socket.inet_ntop(socket.AF_INET6, answer6[-16:]), 18081)
                     assert target6[0].startswith("fd53:7773:3274:")
-                    with socket.create_connection(("2001:db8::53", 53)) as stream:
+                    with socket.create_connection(("fd53:7773:3274::2", 53)) as stream:
                         query6 = question("tun-echo.test", 28)
                         stream.sendall(len(query6).to_bytes(2, "big") + query6)
                         assert read(stream, int.from_bytes(read(stream, 2), "big")) == answer6
                     with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client6:
-                        client6.sendto(question("tun-echo.test", 28), ("2001:db8::53", 53))
+                        client6.sendto(question("tun-echo.test", 28), ("fd53:7773:3274::2", 53))
                         response, peer = client6.recvfrom(512)
-                        assert response == answer6 and peer[:2] == ("2001:db8::53", 53)
+                        assert response == answer6 and peer[:2] == ("fd53:7773:3274::2", 53)
                         client6.sendto(b"v6", target6)
                         packet, peer = udp.recvfrom(512)
                         assert packet == b"v6"
@@ -288,18 +288,19 @@ def test_hijack():
                 os.seteuid(0)
         # A domain outside the list must resolve through the configured real DNS,
         # without a Router or another round of synthesis.
-        with service(*args) as process:
+        with service("--bind", local, "--port", "18000", program="ws2tcp-router"), service(*args) as process:
             wait_for(dual_ready, process)
             os.seteuid(1234)
             try:
                 with socket.socket(type=socket.SOCK_DGRAM) as client:
                     client.sendto(question("direct.test"), server)
-                    target = (socket.inet_ntoa(client.recvfrom(512)[0][-4:]), 18081)
-                    client.sendto(b"direct", target)
                     packet, peer = upstream.recvfrom(512)
                     assert packet[2:] == question("direct.test")[2:]
                     upstream.sendto(packet[:2] + bytes.fromhex("81800001000100000000") +
                                     packet[12:] + bytes.fromhex("c00c000100010000003c00047f000001"), peer)
+                    target = (socket.inet_ntoa(client.recvfrom(512)[0][-4:]), 18081)
+                    assert target[0] == local
+                    client.sendto(b"direct", target)
                     packet, peer = udp.recvfrom(512)
                     assert packet == b"direct"
                     udp.sendto(b"yes", peer)
@@ -308,14 +309,15 @@ def test_hijack():
                       socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as echo6):
                     echo6.bind(("::1", 18081))
                     query6 = question("direct.test", 28)
-                    client6.sendto(query6, ("2001:db8::53", 53))
-                    addr = socket.inet_ntop(socket.AF_INET6, client6.recvfrom(512)[0][-16:])
-                    client6.sendto(b"direct6", (addr, 18081))
+                    client6.sendto(query6, ("fd53:7773:3274::2", 53))
                     packet, peer = upstream.recvfrom(512)
                     assert packet[2:] == query6[2:]
                     upstream.sendto(packet[:2] + bytes.fromhex("81800001000100000000") +
                                     packet[12:] + bytes.fromhex("c00c001c00010000003c0010") +
                                     socket.inet_pton(socket.AF_INET6, "::1"), peer)
+                    addr = socket.inet_ntop(socket.AF_INET6, client6.recvfrom(512)[0][-16:])
+                    assert addr == "::1"
+                    client6.sendto(b"direct6", (addr, 18081))
                     packet, peer = echo6.recvfrom(512)
                     assert packet == b"direct6"
                     echo6.sendto(b"yes6", peer)
