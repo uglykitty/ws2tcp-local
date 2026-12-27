@@ -340,7 +340,7 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --proxy-mode glo
 
 # Restore names with Fake-IP and select Router or direct by domain
 ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
-  --proxy-mode auto --dns-hijack --fake-ip
+  --proxy-mode auto
 ```
 
 ### Windows setup
@@ -388,19 +388,18 @@ Queries to an on-link LAN resolver normally bypass TUN.
   same UID bypass capture too.** Normal shutdown removes the rules. After a
   forced kill the routes disappear and a restart with the same UID and
   interface address can reuse the tagged rules.
-- `--dns-hijack` handles UDP and TCP port 53 only on packets entering TUN.
+- TUN automatically enables Fake-IP and intercepts UDP and TCP port 53 packets entering TUN.
   The first valid system DNS server is selected at startup. DNS interception
   fails explicitly if none is available. System DNS settings stay intact.
   Loopback queries, DoH and DoT are not rewritten.
-- `--fake-ip` enables DNS interception. A and AAAA queries use `198.18.0.0/15`
+- Fake-IP A and AAAA queries use `198.18.0.0/15`
   and `fd53:7773:3274::/111` respectively with a 60-second TTL. Mappings last ten minutes and stay
   pinned during active flows. Known addresses support PTR. HTTPS and
   SVCB receive empty answers. Single-label names, local names and other types
   go upstream. Mappings live in memory. Clear client DNS caches after restart.
   Unknown virtual addresses are rejected.
 - Only TCP and UDP are forwarded. Other protocols
-  entering the TUN may be dropped. For capture alone, omit `--dns-hijack`
-  and `--fake-ip`.
+  entering the TUN may be dropped.
 
 ### Standalone DNS forwarding
 

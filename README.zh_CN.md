@@ -155,7 +155,7 @@ ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http --proxy-mode glo
 
 # 双栈接管，通过 Fake-IP 恢复域名，按规则选择 Router 或直连
 ws2tcp-local --gateway wss://example.com/tunnel --tun --no-http \
-  --proxy-mode auto --dns-hijack --fake-ip
+  --proxy-mode auto
 ```
 
 ### Windows 设置
@@ -194,15 +194,14 @@ Windows 为每个地址族添加两条 /1 路由。更具体的路由（通常�
   本机地址、优先级更高的规则和 Local 所属 UID 的普通出站连接保留原有路径。
   同一 UID 下的其他应用也会绕过接管。不要在同一账号下运行需要代理的客户端。
   正常退出清理规则。强制终止后临时路由自动消失，相同 UID 和接口地址重启时可复用遗留规则。
-- `--dns-hijack` 只处理进入 TUN 的 UDP/TCP 53。
+- 开启 TUN 后自动启用 Fake-IP 并接管进入 TUN 的 UDP/TCP 53 端口查询。
   启动时自动选择系统配置中的首个有效 DNS 服务器，未检测到时明确报错。
   不修改系统 DNS。回环查询、DoH、DoT 不会被改写。
-- `--fake-ip` 自动开启 DNS 接管。A 和 AAAA 查询分别从 `198.18.0.0/15` 和 `fd53:7773:3274::/111` 分配地址。TTL 为 60 秒，
+- A 和 AAAA 查询分别从 `198.18.0.0/15` 和 `fd53:7773:3274::/111` 分配地址。TTL 为 60 秒，
   映射保留 10 分钟，活跃连接继续持有映射。已知虚拟地址可反查 PTR。
   HTTPS 和 SVCB 返回空答案。单标签、本地域名及其他查询转给上游。
   映射只存在内存中。重启后请清理客户端 DNS 缓存，未知虚拟地址会被拒绝。
 - TUN 只转发 TCP 和 UDP，其他进入 TUN 的协议可能被丢弃。
-  关闭 DNS 接管和 Fake-IP 时，省略 `--dns-hijack` 和 `--fake-ip`。
 
 ### 独立 DNS 转发
 

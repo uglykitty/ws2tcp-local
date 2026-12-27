@@ -28,8 +28,8 @@ sudo install -d -m750 -g ws2tcp-local /etc/ws2tcp-local
 sudo install -m640 -g ws2tcp-local ~/.config/ws2tcp-local/ws2tcp-local.toml /etc/ws2tcp-local/
 ```
 
-Choose **global** for all TCP/UDP traffic or **auto** for domain rules and
-Fake-IP. The system DNS server is read before TUN starts. Client DNS queries must enter TUN for Fake-IP to work.
+Choose **global** for all TCP/UDP traffic or **auto** for domain rules. Both modes
+enable Fake-IP and read system DNS before TUN starts. Client DNS queries must enter TUN for Fake-IP to work.
 
 Before starting over SSH, preserve a route to the management peer. For
 example, add these lines under [Service] in a drop-in, replacing the example

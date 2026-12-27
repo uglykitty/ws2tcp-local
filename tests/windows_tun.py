@@ -94,8 +94,7 @@ def run(binary):
         } | {f"/tcp:example.com:{PORT}".encode()}
         threading.Thread(target=router.serve_forever, daemon=True).start()
         args = [binary, "--tun", "--no-http", "--proxy-mode", "global",
-                "--gateway", f"ws://127.0.0.1:{router.server_address[1]}",
-                "--dns-hijack", "--fake-ip"]
+                "--gateway", f"ws://127.0.0.1:{router.server_address[1]}"]
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "tun.log"
             with log.open("wb") as output:

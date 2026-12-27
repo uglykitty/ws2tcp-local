@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0 - 2026-12-27
+
+### Changed
+
+- `--tun` automatically enables DNS interception and Fake-IP in both auto and global mode.
+  Existing scripts can still pass `--dns-hijack` and `--fake-ip`.
+  TUN startup now requires a usable system DNS server.
+
 ## 0.13.1 - 2026-12-26
 
 ### Added

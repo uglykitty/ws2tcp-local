@@ -41,6 +41,7 @@ pub struct Args {
         target_os = "linux",
         doc = "Capture IPv4 and IPv6 traffic from other UIDs (Linux, CAP_NET_ADMIN)."
     )]
+    /// TUN automatically enables DNS interception and Fake-IP.
     /// Use --proxy-mode to choose how captured traffic is forwarded.
     #[cfg(any(target_os = "linux", windows))]
     #[arg(long)]
@@ -51,14 +52,13 @@ pub struct Args {
     #[arg(long, requires = "tun")]
     pub tun_address6: Option<std::net::Ipv6Addr>,
 
-    /// Handle TCP and UDP port 53 queries received by TUN using system DNS.
+    // Legacy flags accepted for compatibility. TUN always enables both features.
     #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires = "tun")]
+    #[arg(long, hide = true, requires = "tun")]
     pub dns_hijack: bool,
 
-    /// Synthesize A and AAAA answers and restore names for routing (implies --dns-hijack).
     #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires = "tun")]
+    #[arg(long, hide = true, requires = "tun")]
     pub fake_ip: bool,
 
     /// Unused IPv4 address for the temporary interface.
@@ -319,6 +319,12 @@ mod tests {
     #[test]
     fn tun_dns_is_automatic() {
         for flag in ["--fake-ip", "--dns-hijack"] {
+            assert!(
+                !<Args as clap::CommandFactory>::command()
+                    .render_long_help()
+                    .to_string()
+                    .contains(flag)
+            );
             assert!(Args::try_parse_from(["ws2tcp-local", flag]).is_err());
             assert!(Args::try_parse_from(["ws2tcp-local", "--tun", flag]).is_ok());
         }

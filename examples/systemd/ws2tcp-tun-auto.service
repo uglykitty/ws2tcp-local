@@ -12,7 +12,7 @@ RuntimeDirectory=ws2tcp-local
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=true
-ExecStart=/usr/local/bin/ws2tcp-local --config /etc/ws2tcp-local/ws2tcp-local.toml --control /run/ws2tcp-local/control.sock --tun --no-http --proxy-mode auto --dns-hijack --fake-ip
+ExecStart=/usr/local/bin/ws2tcp-local --config /etc/ws2tcp-local/ws2tcp-local.toml --control /run/ws2tcp-local/control.sock --tun --no-http --proxy-mode auto
 Restart=on-failure
 RestartSec=5
 

@@ -98,9 +98,8 @@ async fn main() -> Result<()> {
         TunConfig {
             address: args.tun_address.unwrap_or(defaults.address),
             address6: args.tun_address6.unwrap_or(defaults.address6),
-            dns_hijack: args.dns_hijack || args.fake_ip,
-            fake_ip: args.fake_ip,
             enable_http: !args.no_http,
+            ..defaults
         }
     });
     let control_path = args.control.clone();

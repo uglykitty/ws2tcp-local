@@ -224,8 +224,7 @@ def test_hijack():
     # by the real Router. The mock DNS upstream below never returns it.
     assert socket.gethostbyname("tun-echo.test") == local
     server = ("203.0.113.53", 53)
-    args = ["--tun", "--no-http", "--gateway", "ws://127.0.0.1:18000",
-            "--dns-hijack", "--fake-ip"]
+    args = ["--tun", "--no-http", "--gateway", "ws://127.0.0.1:18000"]
     before = (routes(), rules())
     with (rule_list() as url, socket.socket(type=socket.SOCK_DGRAM) as upstream,
           socket.create_server((local, 18081)) as echo, socket.socket(type=socket.SOCK_DGRAM) as udp):
