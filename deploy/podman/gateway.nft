@@ -1,0 +1,27 @@
+table ip ws2tcp {
+	chain dns {
+		type filter hook input priority filter; policy accept;
+		iifname { "lo", "wg0" } ip saddr 192.168.200.0/24 ip daddr 192.168.200.6 meta l4proto { tcp, udp } th dport 53 counter accept
+		ip daddr 192.168.200.6 meta l4proto { tcp, udp } th dport 53 counter drop
+	}
+
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state invalid drop
+		iifname "eth0" oifname "wg0" ip daddr 192.168.200.0/24 ct state established,related counter accept
+		iifname "tun*" oifname "wg0" ip daddr 192.168.200.0/24 ct state established,related counter accept
+		iifname "wg0" ip saddr 192.168.200.0/24 jump client
+	}
+
+	chain client {
+		ip daddr 198.18.0.0/15 oifname "tun*" meta l4proto { tcp, udp } counter accept
+		ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter drop
+		oifname "eth0" counter accept
+	}
+}
+table ip gateway_nat {
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        ip saddr 192.168.200.0/24 oifname "eth0" masquerade
+    }
+}

@@ -1,0 +1,5 @@
+FROM scratch
+COPY . /
+ENV PATH=/usr/bin
+ENV HOME=/tmp
+ENTRYPOINT ["/usr/bin/bash", "/start.sh"]

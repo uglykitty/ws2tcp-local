@@ -1,0 +1,21 @@
+[Unit]
+Description=WireGuard and ws2tcp split DNS gateway
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/ws2tcp-gateway:latest
+ContainerName=ws2tcp-gateway
+Network=bridge
+AddCapability=NET_ADMIN
+AddDevice=/dev/net/tun
+Sysctl=net.ipv4.ip_forward=1
+Sysctl=net.ipv6.conf.all.disable_ipv6=0
+Volume=ws2tcp-config:/etc/ws2tcp:ro
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
