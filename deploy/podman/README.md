@@ -63,6 +63,8 @@ dig @192.168.200.6 www.baidu.com A +nocookie +short
 podman exec ws2tcp-gateway nft list chain ip ws2tcp client
 ```
 
+遇到 WireGuard 握手正常但 DNS 超时的情况，可参考 [TUN 读取停滞排查记录](../../docs/tun-stall-2026-12-29.md)，在重启前采集丢包计数和 TRACE 日志。
+
 ## 更新与停用
 
 修改源目录不会自动更新卷。以更新规则为例，重新导入并重启服务。重建容器会保留卷。
