@@ -1136,22 +1136,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "netstack-smoltcp"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5abcddf2ae2d1642c492c1043041548200a176a3b5c3db6e5169ab1ed8d62b8"
-dependencies = [
- "etherparse",
- "futures",
- "rand 0.8.8",
- "smoltcp",
- "spin",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
 name = "nix"
 version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2602,7 +2586,6 @@ dependencies = [
  "hpx-h3",
  "httpdate",
  "libc",
- "netstack-smoltcp",
  "percent-encoding",
  "quinn",
  "rand 0.9.4",
@@ -2620,6 +2603,23 @@ dependencies = [
  "webpki-roots 1.0.8",
  "windows-sys 0.52.0",
  "wintun",
+ "ws2tcp-netstack",
+]
+
+[[package]]
+name = "ws2tcp-netstack"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0cdacff4ad65999da1341ccc392666bfd04561fde9b912564ad88f80fb7b214"
+dependencies = [
+ "etherparse",
+ "futures",
+ "rand 0.8.8",
+ "smoltcp",
+ "spin",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
