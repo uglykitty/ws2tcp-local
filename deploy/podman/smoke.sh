@@ -24,4 +24,10 @@ sleep 0.4
 podman exec "$name" ip route get 198.18.0.2 | grep 'dev tun'
 podman exec "$name" nft list table ip gateway_nat
 pid=$(podman inspect -f '{{.State.Pid}}' "$name")
-podman unshare nsenter -t "$pid" -n dig @192.168.200.6 www.google.com A +tries=1 +time=3 | grep 'status: NOERROR'
+for transport in +notcp +tcp; do
+    query=(podman unshare nsenter -t "$pid" -n dig @198.18.0.2 www.google.com "$transport" +tries=1 +time=3 +nocookie)
+    "${query[@]}" A +short | grep -E '^198\.(18|19)\.'
+    reply=$("${query[@]}" AAAA)
+    grep 'status: NOERROR' <<<"$reply"
+    grep 'ANSWER: 0,' <<<"$reply"
+done

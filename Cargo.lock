@@ -2608,9 +2608,9 @@ dependencies = [
 
 [[package]]
 name = "ws2tcp-netstack"
-version = "0.2.6"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0cdacff4ad65999da1341ccc392666bfd04561fde9b912564ad88f80fb7b214"
+checksum = "75bc4fa07e3e6362a7128fe3e1dd52273c185d46b4e1b4771667f802a73fd674"
 dependencies = [
  "etherparse",
  "futures",

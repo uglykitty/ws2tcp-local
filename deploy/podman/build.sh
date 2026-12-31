@@ -9,7 +9,7 @@ export PATH=/usr/sbin:/usr/bin
 mkdir -p "$root"/{etc,run,tmp,usr/bin}
 chmod 1777 "$root/tmp"
 cp target/release/ws2tcp-local "$root/usr/bin/"
-for bin in bash ip wg nft dnsmasq setpriv sed awk sleep; do
+for bin in bash ip wg nft setpriv sed awk; do
     cp -L "$(command -v "$bin")" "$root/usr/bin/$bin"
 done
 for file in "$root"/usr/bin/*; do
@@ -18,7 +18,5 @@ done | sort -u | while read -r lib; do
     cp -L --parents "$lib" "$root"
 done
 cp --parents /etc/{protocols,services,ssl/certs/ca-certificates.crt} "$root"
-echo 'nobody:x:65534:65534:nobody:/:/bin/false' > "$root/etc/passwd"
-echo 'nogroup:x:65534:' > "$root/etc/group"
 cp deploy/podman/{start.sh,gateway.nft} "$root/"
 podman build --no-cache -t localhost/ws2tcp-gateway -f deploy/podman/Containerfile "$root"

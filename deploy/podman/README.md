@@ -4,7 +4,7 @@
 
 ## 构建与测试
 
-在本目录运行，需安装 Rust 工具链、podman、passt、uidmap、iproute2、wireguard-tools、dnsmasq-base、nftables、util-linux、mawk、ca-certificates 和 dnsutils。脚本从本机复制受信任的可执行文件、动态库和 CA 证书，系统更新后应重新构建。镜像只适用于构建机架构。
+在本目录运行，需安装 Rust 工具链、podman、passt、uidmap、iproute2、wireguard-tools、nftables、util-linux、mawk、ca-certificates 和 dnsutils。脚本从本机复制受信任的可执行文件、动态库和 CA 证书，系统更新后应重新构建。镜像只适用于构建机架构。
 
 ```sh
 ./build.sh
@@ -50,11 +50,12 @@ podman exec ws2tcp-gateway wg show wg0
 podman exec ws2tcp-gateway ip rule
 ```
 
-在 WireGuard 客户端检查 DNS。dnsmasq 将请求转发到 198.18.0.2 并过滤 AAAA。直连域名使用容器上游 DNS。部分上游对 DNS Cookie 返回 FORMERR，可用 +nocookie 验证普通查询。
+在 WireGuard 客户端的 `[Interface]` 中设置 `DNS = 198.18.0.2`，并确保网关对端的 `AllowedIPs` 包含 `198.18.0.0/15`。升级前请将原来使用 `192.168.200.6` 的客户端迁移到新地址。网关不再监听 wg0 的 53 端口。TUN 直接处理 TCP 和 UDP DNS 查询，启动参数 `--dns-family ipv4` 让 AAAA 查询返回 NOERROR 空应答。直连域名使用容器上游 DNS。部分上游对 DNS Cookie 返回 FORMERR，可用 +nocookie 验证普通查询。
 
 ```sh
-dig @192.168.200.6 www.google.com A +short
-dig @192.168.200.6 www.baidu.com A +nocookie +short
+dig @198.18.0.2 www.google.com A +short
+dig @198.18.0.2 www.google.com AAAA +tcp +noall +comments
+dig @198.18.0.2 www.baidu.com A +nocookie +short
 ```
 
 客户端需将 198.18.0.0/15 经 WireGuard 路由到此网关。发起代理连接后，在部署机运行以下命令检查转发计数。

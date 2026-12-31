@@ -186,6 +186,9 @@ Wintun 使用 `198.18.0.2` 作为 DNS，物理网卡的 DNS 配置保持不变�
   接口地址可用 `--tun-address` 和 `--tun-address6` 设置，默认分别为 `198.18.0.1/32` 和 `fd53:7773:3274::1/128`。
 - `auto` 模式下，只有命中代理规则的域名才会获得 Fake-IP，其他域名由上游 DNS 解析。
   真实 IP 直连。`global` 模式下被接管的真实 IP 也走 Router。已有 Fake-IP 映射在过期前继续走 Router。
+- 通过 `--dns-family` 或 TOML 配置项 `dns_family` 控制 TUN 的 DNS 地址查询，默认 `dual`。
+  `ipv4` 模式对 AAAA 查询返回 NOERROR 空应答，`ipv6` 模式对 A 查询返回相同的空应答。
+  此设置同时适用于代理和直连域名，不改变 TUN 路由。
 - Linux 的 `auto` 模式只接管两个 Fake-IP 网段。请将客户端 DNS 指向 `198.18.0.2`，
   以便按域名分流。局域网和 WireGuard 保持原有路由。
 - Linux 为 IPv4 和 IPv6 分别使用策略路由表 20265 和优先级 8999、9000 的规则。

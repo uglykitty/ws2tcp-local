@@ -1,10 +1,4 @@
 table ip ws2tcp {
-	chain dns {
-		type filter hook input priority filter; policy accept;
-		iifname { "lo", "wg0" } ip saddr 192.168.200.0/24 ip daddr 192.168.200.6 meta l4proto { tcp, udp } th dport 53 counter accept
-		ip daddr 192.168.200.6 meta l4proto { tcp, udp } th dport 53 counter drop
-	}
-
 	chain forward {
 		type filter hook forward priority filter; policy drop;
 		ct state invalid drop

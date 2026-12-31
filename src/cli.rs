@@ -47,6 +47,11 @@ pub struct Args {
     #[arg(long)]
     pub tun: bool,
 
+    /// TUN DNS address records to allow (default dual).
+    #[cfg(any(target_os = "linux", windows))]
+    #[arg(long, requires = "tun", value_enum)]
+    pub dns_family: Option<CliDnsFamily>,
+
     /// IPv6 address for the temporary interface (default fd53:7773:3274::1).
     #[cfg(any(target_os = "linux", windows))]
     #[arg(long, requires = "tun")]
@@ -276,6 +281,14 @@ impl From<CliProxyMode> for ProxyMode {
     }
 }
 
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum CliDnsFamily {
+    Dual,
+    Ipv4,
+    Ipv6,
+}
+
 impl From<Args> for SettingsOverrides {
     fn from(args: Args) -> Self {
         Self {
@@ -290,6 +303,17 @@ impl From<Args> for SettingsOverrides {
             custom_domain_rules: args.custom_domain_rules,
             rule_refresh_interval_secs: args.rule_refresh_interval_secs,
             gfwlist_urls: (!args.gfwlist_urls.is_empty()).then_some(args.gfwlist_urls),
+            #[cfg(any(target_os = "linux", windows))]
+            dns_family: args.dns_family.map(|family| {
+                use ws2tcp_local_core::DnsFamily;
+                match family {
+                    CliDnsFamily::Dual => DnsFamily::Dual,
+                    CliDnsFamily::Ipv4 => DnsFamily::Ipv4,
+                    CliDnsFamily::Ipv6 => DnsFamily::Ipv6,
+                }
+            }),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            dns_family: None,
             proxy_mode: args.proxy_mode.map(Into::into),
             insecure: args.insecure,
             http3: args.http3.map(Into::into),
@@ -303,6 +327,17 @@ mod tests {
     use ws2tcp_local_core::Settings;
 
     use super::*;
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn dns_family_requires_tun() {
+        assert!(Args::try_parse_from(["local", "--dns-family", "ipv4"]).is_err());
+        let args = Args::try_parse_from(["local", "--tun", "--dns-family", "ipv4"]).unwrap();
+        assert_eq!(
+            SettingsOverrides::from(args).dns_family,
+            Some(ws2tcp_local_core::DnsFamily::Ipv4)
+        );
+    }
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
