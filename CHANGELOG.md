@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.16.0 - 2026-12-31
+
+### Added
+
+- **`--fake-ip-family` (and `fake_ip_family` in the config file; the legacy names
+  `--dns-family` and `dns_family` are aliases) selects which address families are
+  synthesized for proxied names:** `dual` (the default), `ipv4` or `ipv6`. For proxied
+  domains, `ipv4` returns an empty NOERROR answer to AAAA queries and `ipv6` does the
+  same for A queries. Direct DNS queries always go upstream unchanged.
+- **Podman deployment for the WireGuard gateway in `deploy/podman/`:** a rootless Podman
+  container with its own network namespace (pasta, `eth0`, exclusively owning `wg0`,
+  `tun0` and policy table 20265), run as a user systemd (Quadlet) service. It builds and
+  smoke-tests with `./build.sh` and `./smoke.sh`; see `deploy/podman/README.md`.
+
+### Fixed
+
+- **A closed TUN TCP or UDP receive stream now fails the TUN service** instead of
+  silently stalling the TUN loop, and UDP reception stays alive after malformed packets
+  (requires `ws2tcp-local-core` 0.13.0, with `ws2tcp-netstack` 0.3.0).
+
+### Changed
+
+- Built on `ws2tcp-local-core` 0.13.0.
+
 ## 0.15.0 - 2026-12-27
 
 ### Changed
