@@ -19,4 +19,4 @@ ip -6 rule add pref 8880 to fe80::/64 lookup main
 
 exec setpriv --reuid=994 --regid=994 --clear-groups --inh-caps=+net_admin \
     --ambient-caps=+net_admin ws2tcp-local --config /etc/ws2tcp/local.toml \
-    --tun --no-http --proxy-mode auto --dns-family ipv4
+    --tun --no-http --proxy-mode auto --fake-ip-family ipv4

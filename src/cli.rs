@@ -47,10 +47,10 @@ pub struct Args {
     #[arg(long)]
     pub tun: bool,
 
-    /// TUN DNS address records to allow (default dual).
+    /// Address family for synthetic Fake-IP answers only (default dual).
     #[cfg(any(target_os = "linux", windows))]
-    #[arg(long, requires = "tun", value_enum)]
-    pub dns_family: Option<CliDnsFamily>,
+    #[arg(long, alias = "dns-family", requires = "tun", value_enum)]
+    pub fake_ip_family: Option<CliFakeIpFamily>,
 
     /// IPv6 address for the temporary interface (default fd53:7773:3274::1).
     #[cfg(any(target_os = "linux", windows))]
@@ -283,7 +283,7 @@ impl From<CliProxyMode> for ProxyMode {
 
 #[cfg(any(target_os = "linux", windows))]
 #[derive(Debug, Clone, Copy, ValueEnum)]
-pub enum CliDnsFamily {
+pub enum CliFakeIpFamily {
     Dual,
     Ipv4,
     Ipv6,
@@ -304,16 +304,16 @@ impl From<Args> for SettingsOverrides {
             rule_refresh_interval_secs: args.rule_refresh_interval_secs,
             gfwlist_urls: (!args.gfwlist_urls.is_empty()).then_some(args.gfwlist_urls),
             #[cfg(any(target_os = "linux", windows))]
-            dns_family: args.dns_family.map(|family| {
-                use ws2tcp_local_core::DnsFamily;
+            fake_ip_family: args.fake_ip_family.map(|family| {
+                use ws2tcp_local_core::FakeIpFamily;
                 match family {
-                    CliDnsFamily::Dual => DnsFamily::Dual,
-                    CliDnsFamily::Ipv4 => DnsFamily::Ipv4,
-                    CliDnsFamily::Ipv6 => DnsFamily::Ipv6,
+                    CliFakeIpFamily::Dual => FakeIpFamily::Dual,
+                    CliFakeIpFamily::Ipv4 => FakeIpFamily::Ipv4,
+                    CliFakeIpFamily::Ipv6 => FakeIpFamily::Ipv6,
                 }
             }),
             #[cfg(not(any(target_os = "linux", windows)))]
-            dns_family: None,
+            fake_ip_family: None,
             proxy_mode: args.proxy_mode.map(Into::into),
             insecure: args.insecure,
             http3: args.http3.map(Into::into),
@@ -330,13 +330,15 @@ mod tests {
 
     #[cfg(any(target_os = "linux", windows))]
     #[test]
-    fn dns_family_requires_tun() {
-        assert!(Args::try_parse_from(["local", "--dns-family", "ipv4"]).is_err());
-        let args = Args::try_parse_from(["local", "--tun", "--dns-family", "ipv4"]).unwrap();
-        assert_eq!(
-            SettingsOverrides::from(args).dns_family,
-            Some(ws2tcp_local_core::DnsFamily::Ipv4)
-        );
+    fn fake_ip_family_requires_tun() {
+        assert!(Args::try_parse_from(["local", "--fake-ip-family", "ipv4"]).is_err());
+        for flag in ["--fake-ip-family", "--dns-family"] {
+            let args = Args::try_parse_from(["local", "--tun", flag, "ipv4"]).unwrap();
+            assert_eq!(
+                SettingsOverrides::from(args).fake_ip_family,
+                Some(ws2tcp_local_core::FakeIpFamily::Ipv4)
+            );
+        }
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -358,7 +360,8 @@ mod tests {
                 !<Args as clap::CommandFactory>::command()
                     .render_long_help()
                     .to_string()
-                    .contains(flag)
+                    .split_whitespace()
+                    .any(|word| word == flag)
             );
             assert!(Args::try_parse_from(["ws2tcp-local", flag]).is_err());
             assert!(Args::try_parse_from(["ws2tcp-local", "--tun", flag]).is_ok());

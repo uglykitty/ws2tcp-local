@@ -374,9 +374,10 @@ Restart after changing networks and keep a route to your management host.
 - In `auto` mode only domains matching proxy rules receive Fake-IP answers.
   Other queries use upstream DNS. Real IPs go direct. In `global` mode captured
   real IPs also use the Router. Existing Fake-IP mappings keep using the Router until expiry.
-- `--dns-family` or TOML `dns_family` selects which TUN DNS address queries to answer.
-  The default is `dual`. With `ipv4`, AAAA queries receive an empty NOERROR reply.
-  With `ipv6`, A queries receive the same empty reply. This applies to both proxied and direct domains.
+- `--fake-ip-family` or TOML `fake_ip_family` selects synthetic addresses (default `dual`).
+  For proxied domains, `ipv4` returns an empty NOERROR response to AAAA queries and
+  `ipv6` does the same for A queries. Direct queries always go upstream unchanged.
+  The legacy names `--dns-family` and `dns_family` now have this narrower scope.
 - Linux `auto` routes only the two Fake-IP pools through TUN. Point client DNS at
   `198.18.0.2` to apply domain rules. LAN and WireGuard routes stay in effect.
 - Linux uses policy table 20265 and priorities 8999 and 9000 for each family. Local

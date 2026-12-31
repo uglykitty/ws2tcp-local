@@ -50,7 +50,7 @@ podman exec ws2tcp-gateway wg show wg0
 podman exec ws2tcp-gateway ip rule
 ```
 
-在 WireGuard 客户端的 `[Interface]` 中设置 `DNS = 198.18.0.2`，并确保网关对端的 `AllowedIPs` 包含 `198.18.0.0/15`。升级前请将原来使用 `192.168.200.6` 的客户端迁移到新地址。网关不再监听 wg0 的 53 端口。TUN 直接处理 TCP 和 UDP DNS 查询，启动参数 `--dns-family ipv4` 让 AAAA 查询返回 NOERROR 空应答。直连域名使用容器上游 DNS。部分上游对 DNS Cookie 返回 FORMERR，可用 +nocookie 验证普通查询。
+在 WireGuard 客户端的 `[Interface]` 中设置 `DNS = 198.18.0.2`，并确保网关对端的 `AllowedIPs` 包含 `198.18.0.0/15`。升级前请将原来使用 `192.168.200.6` 的客户端迁移到新地址。网关不再监听 wg0 的 53 端口。TUN 直接处理 TCP 和 UDP DNS 查询，启动参数 `--fake-ip-family ipv4` 仅对代理域名的 AAAA 查询返回 NOERROR 空应答。直连域名的 A 和 AAAA 查询均转发给容器上游 DNS，客户端可用自身的 IPv6 网络直连。部分上游对 DNS Cookie 返回 FORMERR，可用 +nocookie 验证普通查询。
 
 ```sh
 dig @198.18.0.2 www.google.com A +short

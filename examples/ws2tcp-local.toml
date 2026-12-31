@@ -48,8 +48,8 @@ insecure = false
 # gateway. Use "global" to route every domain through the gateway.
 # proxy_mode = "auto"
 
-# TUN DNS address queries: dual, ipv4 or ipv6. Disabled types return NOERROR with no answers.
-# dns_family = "dual"
+# Fake-IP synthesis only: dual, ipv4 or ipv6. Direct DNS queries pass through.
+# fake_ip_family = "dual"
 #
 # Optional. Rule list refresh interval in seconds. Defaults to 60.
 # rule_refresh_interval_secs = 60
