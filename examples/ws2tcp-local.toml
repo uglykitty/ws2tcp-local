@@ -48,7 +48,7 @@ insecure = false
 # gateway. Use "global" to route every domain through the gateway.
 # proxy_mode = "auto"
 
-# Fake-IP synthesis only: dual, ipv4 or ipv6. Direct DNS queries pass through.
+# Fake-IP synthesis only: dual, ipv4 or ipv6. Applies to both direct and proxied names.
 # fake_ip_family = "dual"
 #
 # Optional. Rule list refresh interval in seconds. Defaults to 60.
@@ -80,3 +80,16 @@ insecure = false
 # this file is checked on the same refresh interval and reloaded only when its
 # modification time changes.
 # custom_domain_rules = "custom-domains.txt"
+
+# Optional auto-mode TCP fallback and candidate reports. Start with --control PATH
+# to use "learn list", "learn stats", "learn export" and "learn clear".
+# Stores domain names locally. DNS failures may disclose unresolved names to Router.
+[learning]
+enabled = false
+fallback = true
+direct_timeout_secs = 3
+min_failures = 3
+gateway_success_rate = 0.8
+window_hours = 24
+expire_days = 7
+file = "learned-domains.json"

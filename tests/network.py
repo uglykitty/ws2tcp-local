@@ -198,16 +198,16 @@ def test_global_recovery():
 
 
 @contextmanager
-def rule_list():
+def rule_list(body=b"||tun-echo.test\n"):
     class Handler(BaseHTTPRequestHandler):
         def do_HEAD(self):
             self.send_response(200)
-            self.send_header("Last-Modified", "Mon, 10 Nov 2025 12:00:00 GMT")
+            self.send_header("Last-Modified", "Mon, 10 Nov 2025 12:00:00 GMT" if b"tun-echo" in body else "Tue, 11 Nov 2025 12:00:00 GMT")
             self.end_headers()
 
         def do_GET(self):
             self.do_HEAD()
-            self.wfile.write(base64.b64encode(b"||tun-echo.test\n"))
+            self.wfile.write(base64.b64encode(body))
 
     with HTTPServer((local, 0), Handler) as server:
         worker = Thread(target=server.serve_forever, daemon=True)
@@ -294,13 +294,13 @@ def test_hijack():
             try:
                 with socket.socket(type=socket.SOCK_DGRAM) as client:
                     client.sendto(question("direct.test"), server)
+                    target = (socket.inet_ntoa(client.recvfrom(512)[0][-4:]), 18081)
+                    assert target[0].startswith(("198.18.", "198.19."))
+                    client.sendto(b"direct", target)
                     packet, peer = upstream.recvfrom(512)
                     assert packet[2:] == question("direct.test")[2:]
                     upstream.sendto(packet[:2] + bytes.fromhex("81800001000100000000") +
                                     packet[12:] + bytes.fromhex("c00c000100010000003c00047f000001"), peer)
-                    target = (socket.inet_ntoa(client.recvfrom(512)[0][-4:]), 18081)
-                    assert target[0] == local
-                    client.sendto(b"direct", target)
                     packet, peer = udp.recvfrom(512)
                     assert packet == b"direct"
                     udp.sendto(b"yes", peer)
@@ -310,14 +310,14 @@ def test_hijack():
                     echo6.bind(("::1", 18081))
                     query6 = question("direct.test", 28)
                     client6.sendto(query6, ("fd53:7773:3274::2", 53))
+                    addr = socket.inet_ntop(socket.AF_INET6, client6.recvfrom(512)[0][-16:])
+                    assert addr.startswith("fd53:7773:3274:")
+                    client6.sendto(b"direct6", (addr, 18081))
                     packet, peer = upstream.recvfrom(512)
                     assert packet[2:] == query6[2:]
                     upstream.sendto(packet[:2] + bytes.fromhex("81800001000100000000") +
                                     packet[12:] + bytes.fromhex("c00c001c00010000003c0010") +
                                     socket.inet_pton(socket.AF_INET6, "::1"), peer)
-                    addr = socket.inet_ntop(socket.AF_INET6, client6.recvfrom(512)[0][-16:])
-                    assert addr == "::1"
-                    client6.sendto(b"direct6", (addr, 18081))
                     packet, peer = echo6.recvfrom(512)
                     assert packet == b"direct6"
                     echo6.sendto(b"yes6", peer)
@@ -328,9 +328,48 @@ def test_hijack():
     assert (routes(), rules()) == before
 
 
+def test_tun_learning():
+    # Only the router can resolve tun-echo.test through its hosts file.
+    # The TUN client receives a lease even though the list omits the name.
+    import tempfile
+    from pathlib import Path
+    with (tempfile.TemporaryDirectory() as work, rule_list(b"||other.test\n") as url,
+          socket.socket(type=socket.SOCK_DGRAM) as upstream,
+          socket.create_server((local, 18082)) as echo):
+        upstream.bind((local, 53))
+        echo.settimeout(3)
+        path = Path(work) / "local.toml"
+        path.write_text('[learning]\nenabled=true\nmin_failures=1\n')
+        control = str(Path(work) / "ctl")
+        args = ["--tun", "--no-http", "--proxy-mode", "auto", "--gateway", "ws://127.0.0.1:18000",
+                "--control", control, "--config", str(path), "--gfwlist-url", url]
+        with service("--bind", local, "--port", "18000", program="ws2tcp-router"), service(*args) as process:
+            wait_for(dual_ready, process)
+            os.seteuid(1234)
+            try:
+                with socket.socket(type=socket.SOCK_DGRAM) as client:
+                    client.sendto(question("tun-echo.test"), ("198.18.0.2", 53))
+                    addr = socket.inet_ntoa(client.recvfrom(512)[0][-4:])
+                    assert addr.startswith(("198.18.", "198.19."))
+                with socket.create_connection((addr, 18082)) as stream:
+                    stream.sendall(b"hello")
+                    packet, peer = upstream.recvfrom(512)
+                    assert packet[2:] == question("tun-echo.test")[2:]
+                    upstream.sendto(packet[:2] + bytes.fromhex("8183") + packet[4:], peer)
+                    remote, _ = echo.accept()
+                    with remote:
+                        assert read(remote, 5) == b"hello"
+                        remote.sendall(b"world")
+                        assert read(stream, 5) == b"world"
+            finally:
+                os.seteuid(0)
+            assert subprocess.check_output([binary, "learn", "export", "--control", control]) == b"tun-echo.test\n"
+
+
 test_tun()
 test_tun(v6=True)
 test_global_recovery()
 test_hijack()
+test_tun_learning()
 test_dns()
 print("TUN and DNS passed")

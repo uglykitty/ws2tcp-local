@@ -184,11 +184,13 @@ Wintun 使用 `198.18.0.2` 作为 DNS，物理网卡的 DNS 配置保持不变�
   CLI 通过 rtnetlink 直接配置路由。使用专用服务账号时，请限制只有该账号可执行程序，
   并在每次安装后运行 `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local`。
   接口地址可用 `--tun-address` 和 `--tun-address6` 设置，默认分别为 `198.18.0.1/32` 和 `fd53:7773:3274::1/128`。
-- `auto` 模式下，只有命中代理规则的域名才会获得 Fake-IP，其他域名由上游 DNS 解析。
-  真实 IP 直连。`global` 模式下被接管的真实 IP 也走 Router。已有 Fake-IP 映射在过期前继续走 Router，切换到 `direct` 后新连接按原域名直连。
-- 通过 `--fake-ip-family` 或 TOML 配置项 `fake_ip_family` 控制合成地址，默认 `dual`。
-  对代理域名，`ipv4` 模式对 AAAA 查询返回 NOERROR 空应答，`ipv6` 模式对 A 查询返回相同的空应答。
-  直连查询原样转发给上游。旧名称 `--dns-family` 和 `dns_family` 仍可用，作用范围也改为仅限 Fake-IP。
+- TUN 收到域名的 A、AAAA 查询时统一分配 Fake-IP，与代理规则、学习开关无关。
+  localhost、网关、上游代理域名保留原 DNS 路径，防止回环。
+  新 TCP 和 UDP 流建立时按当前模式和规则分流。直连由 TUN 启动前保存的 DNS 服务器解析，代理由 Router 解析。
+  拿到 Fake-IP 不代表域名真实存在。
+- 通过 `--fake-ip-family` 或 TOML `fake_ip_family` 控制所有合成地址，默认 `dual`。
+  `ipv4` 对 AAAA 查询返回 NOERROR 空应答，`ipv6` 对 A 查询返回相同空应答。
+  旧名称 `--dns-family` 和 `dns_family` 仍可用。
 - Linux 的 `auto` 模式只接管两个 Fake-IP 网段。请将客户端 DNS 指向 `198.18.0.2`，
   以便按域名分流。局域网和 WireGuard 保持原有路由。
 - Linux 为 IPv4 和 IPv6 分别使用策略路由表 20265 和优先级 8999、9000 的规则。
@@ -200,7 +202,7 @@ Wintun 使用 `198.18.0.2` 作为 DNS，物理网卡的 DNS 配置保持不变�
   Linux 下不修改系统 DNS。回环查询、DoH、DoT 不会被改写。
 - Fake-IP 的 A 和 AAAA 查询分别从 `198.18.0.0/15` 和 `fd53:7773:3274::/111` 分配地址。TTL 为 60 秒，
   映射保留 10 分钟，活跃连接继续持有映射。已知虚拟地址可反查 PTR。
-  使用 Fake-IP 的域名查询 HTTPS 和 SVCB 时返回空答案。单标签、本地域名及其他查询转给上游。
+  使用 Fake-IP 的域名查询 HTTPS 和 SVCB 时返回空答案。其他记录类型转给上游。
   映射只存在内存中。重启后请清理客户端 DNS 缓存，未知虚拟地址会被拒绝。
 - TUN 只转发 TCP 和 UDP，其他进入 TUN 的协议可能被丢弃。
 
@@ -317,6 +319,50 @@ cargo run -- --gateway wss://example.com --insecure
 ```toml
 insecure = true
 ```
+
+## 直连失败后的域名学习
+
+学习默认关闭。将 `proxy_mode` 放在 TOML 顶层，把下面的 `[learning]` 表放到文件末尾。
+文件路径相对配置目录，服务账号需要有写权限。请为每个实例指定独立文件。
+
+```toml
+proxy_mode = "auto"
+
+[learning]
+enabled = true
+fallback = true
+direct_timeout_secs = 3
+min_failures = 3
+gateway_success_rate = 0.8
+window_hours = 24
+expire_days = 7
+file = "learned-domains.json"
+```
+
+HTTP、SOCKS5 和 TUN 的 TCP 请求共用学习逻辑。TUN 默认使用全局模式，学习时请显式选择
+`auto` 并让客户端使用 TUN DNS。使用 Unix 控制套接字时，在一个终端启动服务，在另一个终端查询。
+自定义套接字路径需在每条命令后加 `--control PATH`。
+
+```bash
+ws2tcp-local --config ws2tcp-local.toml --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
+```
+
+```bash
+ws2tcp-local learn list
+ws2tcp-local learn stats
+ws2tcp-local learn export > candidates.txt
+```
+
+- `list` 按域名和端口列出有直连失败的记录。默认统计最近 24 小时。直连失败和回退尝试各至少 3 次、
+  直连成功率低于 20%、回退成功率至少 80% 且收到过数据时，才列为候选。
+  `export` 每行输出一个去重域名，省略端口。请人工审核后再合并进自定义规则，程序不会自动改规则。
+- 只在 `auto` 下直连建连超时、连接重置、网络不可达或 DNS 失败时回退一次。
+  直连等待上限取 `direct_timeout_secs` 与 `connect_timeout_secs` 的较小值。连接被拒绝只统计。
+  已经传输业务数据的请求不重试。UDP、纯 IP、常见内网名称、解析到私有地址的域名及配置了上游代理的连接不参与学习。
+- 网关返回第一个非空数据帧才计为成功，不能据此判断 HTTP 状态。连接结束仍无数据计为失败。
+  回退可能把本地未解析成功的名称发送给网关，设置 `fallback = false` 可仅记录直连结果。
+- 本地 JSON 含成功和失败的域名、端口、时间和结果，不保存业务内容。最多保留最近 50,000 条，
+  启动和写入时淘汰过期记录。运行 `ws2tcp-local learn clear` 可清空历史。
 
 ## 上游代理
 

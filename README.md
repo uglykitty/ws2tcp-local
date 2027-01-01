@@ -379,13 +379,12 @@ Restart after changing networks and keep a route to your management host.
   restrict execution to that account and run `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local` after each installation.
   Setup rolls back if either family fails. The defaults for `--tun-address`
   and `--tun-address6` are `198.18.0.1/32` and `fd53:7773:3274::1/128`.
-- In `auto` mode only domains matching proxy rules receive Fake-IP answers.
-  Other queries use upstream DNS. Real IPs go direct. In `global` mode captured
-  real IPs also use the Router. Existing Fake-IP mappings keep using the Router until expiry unless you switch to `direct`.
-- `--fake-ip-family` or TOML `fake_ip_family` selects synthetic addresses (default `dual`).
-  For proxied domains, `ipv4` returns an empty NOERROR response to AAAA queries and
-  `ipv6` does the same for A queries. Direct queries always go upstream unchanged.
-  The legacy names `--dns-family` and `dns_family` now have this narrower scope.
+- TUN assigns Fake-IP addresses to domain A and AAAA queries before routing, even when learning is off.
+  Localhost, the gateway and upstream proxy keep their original DNS paths to prevent loops.
+  Each new TCP or UDP flow uses the current rules. Direct flows query the DNS server saved before TUN startup.
+  The Router resolves proxied names. A synthetic address does not guarantee that a name exists.
+- `--fake-ip-family` or TOML `fake_ip_family` defaults to `dual`. For all synthetic answers, `ipv4`
+  returns empty NOERROR for AAAA and `ipv6` does the same for A. The aliases `--dns-family` and `dns_family` still work.
 - Linux `auto` routes only the two Fake-IP pools through TUN. Point client DNS at
   `198.18.0.2` to apply domain rules. LAN and WireGuard routes stay in effect.
 - Linux uses policy table 20265 and priorities 8999 and 9000 for each family. Local
@@ -401,8 +400,7 @@ Restart after changing networks and keep a route to your management host.
 - Fake-IP A and AAAA queries use `198.18.0.0/15`
   and `fd53:7773:3274::/111` respectively with a 60-second TTL. Mappings last ten minutes and stay
   pinned during active flows. Known addresses support PTR. For synthesized names, HTTPS and
-  SVCB receive empty answers. Single-label names, local names and other types
-  go upstream. Mappings live in memory. Clear client DNS caches after restart.
+  SVCB receive empty answers. Other record types go upstream. Mappings live in memory. Clear client DNS caches after restart.
   Unknown virtual addresses are rejected.
 - Only TCP and UDP are forwarded. Other protocols
   entering the TUN may be dropped.
@@ -419,6 +417,54 @@ dig @127.0.0.1 -p 1053 example.org
 The loopback listener defaults to `--listen 127.0.0.1:1053`. No system DNS changes,
 port 53 interception or Fake-IP. Upstream requests time out after five seconds.
 Failures drop the UDP query or close the TCP connection.
+
+## Learning from direct connection failures
+
+Learning is off by default. Keep `proxy_mode` at the top level and add the learning table at the
+end of the file. Paths are relative to the config directory. Use a separate writable file per instance.
+
+```toml
+proxy_mode = "auto"
+
+[learning]
+enabled = true
+fallback = true
+direct_timeout_secs = 3
+min_failures = 3
+gateway_success_rate = 0.8
+window_hours = 24
+expire_days = 7
+file = "learned-domains.json"
+```
+
+HTTP, SOCKS5 and TUN share TCP learning. TUN defaults to global mode, so select `auto` explicitly
+and use TUN DNS. On Unix, start the service in one terminal and query it from another.
+Append `--control PATH` to each command if you use a different socket.
+
+```bash
+ws2tcp-local --config ws2tcp-local.toml --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
+```
+
+```bash
+ws2tcp-local learn list
+ws2tcp-local learn stats
+ws2tcp-local learn export > candidates.txt
+```
+
+- `list` groups direct failures by domain and port. Defaults require at least three direct failures
+  and three fallback attempts in 24 hours, below 20% direct success and at least 80% gateway success
+  with at least one reply. Export deduplicates domains across ports. Review candidates manually
+  before merging them into custom rules. No rules change automatically.
+- In auto mode, a DNS failure, timeout, reset or unreachable network during direct connection setup
+  triggers one gateway attempt. The shorter of the two configured connection deadlines applies to
+  direct setup. Refused connections are counted without retry. Payload is never replayed.
+  UDP, IP literals, common local names, private addresses and upstream proxy connections are excluded.
+- Success requires nonempty gateway data. It does not indicate HTTP status. An attempt ending without
+  data counts as a failure. Unresolved names may reach the gateway. Set `fallback = false` for
+  direct observations only.
+- JSON records include domains, ports, times and results for both successes and failures.
+  Up to 50,000 observations are retained. Expired entries are pruned on load and insertion.
+  Use `ws2tcp-local learn clear` to erase observations.
 
 ## Upstream proxy
 

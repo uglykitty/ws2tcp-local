@@ -18,6 +18,7 @@ use ws2tcp_local_core::{Http3Mode, ProxyMode, Settings};
 
 /// The settings of the running proxy that can be read and changed from the control socket.
 pub struct Controller {
+    learning: Option<ws2tcp_local_core::Learning>,
     mode: std::sync::Mutex<ProxyMode>,
     mode_updates: mpsc::UnboundedSender<ProxyMode>,
     http3: std::sync::Mutex<Http3Mode>,
@@ -33,6 +34,7 @@ impl Controller {
         http3_updates: mpsc::UnboundedSender<Http3Mode>,
     ) -> Self {
         Self {
+            learning: settings.learning.clone(),
             mode: std::sync::Mutex::new(settings.proxy_mode),
             mode_updates,
             http3: std::sync::Mutex::new(ws2tcp_local_core::http3_mode(settings)),
@@ -192,6 +194,21 @@ pub fn serve(path: PathBuf, controller: Arc<Controller>) -> Result<ControlSocket
                     "reset-quic" => {
                         controller.reset_quic().await;
                         Ok(b"ok\n".to_vec())
+                    }
+                    command if command.starts_with("learn ") => {
+                        let action = command[6..].trim().to_owned();
+                        let learning = controller.learning.clone();
+                        tokio::task::spawn_blocking(move || {
+                            match learning
+                                .context("learning is disabled")
+                                .and_then(|l| l.report(&action))
+                            {
+                                Ok(reply) => reply.into_bytes(),
+                                Err(err) => format!("error: {err}\n").into_bytes(),
+                            }
+                        })
+                        .await
+                        .map_err(std::io::Error::other)
                     }
                     command => {
                         let words: Vec<&str> = command.split_whitespace().collect();

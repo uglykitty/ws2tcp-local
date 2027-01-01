@@ -67,6 +67,14 @@ async fn main() -> Result<()> {
             cli::Command::Netstat { json, watch } => {
                 netstat::run(&control_path()?, *json, *watch).await
             }
+            cli::Command::Learn { action } => {
+                let reply = control::request(&control_path()?, &format!("learn {action}")).await?;
+                if let Some(error) = reply.strip_prefix("error: ") {
+                    anyhow::bail!("{}", error.trim())
+                }
+                print!("{reply}");
+                Ok(())
+            }
             cli::Command::Config { action } => {
                 let command = match action {
                     cli::ConfigAction::Get { key: None } => "get".to_owned(),

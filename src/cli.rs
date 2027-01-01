@@ -160,6 +160,11 @@ pub struct Args {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Review auto-mode observations via the running proxy's control socket.
+    Learn {
+        #[arg(value_parser = ["list", "stats", "export", "clear"])]
+        action: String,
+    },
     /// Forward explicit DNS queries over UDP and TCP without changing system DNS.
     Dns {
         #[arg(long, default_value = "127.0.0.1:1053")]
