@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.17.0 - 2027-01-01
+
+### Added
+
+- Start with `--proxy-mode direct` or switch at runtime with `ws2tcp-local config set mode direct`. Override the connection deadline with `--connect-timeout-secs`.
+- Use `proxy_mode = "direct"` to keep local listeners available without contacting the gateway at startup. New connections bypass the gateway and retain any configured TCP upstream proxy.
+- Set `connect_timeout_secs` to limit connection setup, including proxy and gateway handshakes. The default is 10 seconds. Established connections have no new idle limit.
+- HTTP and SOCKS5 TCP logs include request IDs, destinations and setup times. Debug logs report byte counts on normal closure.
+
+### Changed
+
+- TUN drops full capture routes in direct mode and handles cached Fake-IP destinations directly.
+- Use AWS-LC for rustls and Tokio's I/O-safe registration contract for Linux TUN devices.
+
 ## 0.16.0 - 2026-12-31
 
 ### Added

@@ -4,7 +4,7 @@
 //! - `snapshot` (also an empty request): a JSON snapshot of the HTTP/3 connections, which
 //!   `ws2tcp-local netstat` prints.
 //! - `get [KEY]` and `set KEY VALUE`: read or change a setting of the running proxy. `mode` is
-//!   `auto` or `global`, `http3` is `off`, `on` (HTTP/3 first, TCP as the fallback) or `only`.
+//!   `auto`, `global` or `direct`, `http3` is `off`, `on` (HTTP/3 first, TCP as the fallback) or `only`.
 //! - `reset-quic`: drop the cached HTTP/3 connection, so the next tunnel dials a new one.
 
 use std::{
@@ -58,7 +58,8 @@ impl Controller {
                 let mode = match value {
                     "auto" => ProxyMode::Auto,
                     "global" => ProxyMode::Global,
-                    _ => return Err(format!("mode is auto or global, not {value:?}")),
+                    "direct" => ProxyMode::Direct,
+                    _ => return Err(format!("mode is auto, global or direct, not {value:?}")),
                 };
                 let mut current = self.mode.lock().unwrap();
                 if *current != mode {
@@ -227,6 +228,7 @@ fn mode_name(mode: ProxyMode) -> &'static str {
     match mode {
         ProxyMode::Auto => "auto",
         ProxyMode::Global => "global",
+        ProxyMode::Direct => "direct",
     }
 }
 
@@ -339,6 +341,9 @@ mod tests {
         assert_eq!(request(&path, "set mode global").await.unwrap(), "ok\n");
         assert_eq!(mode_rx.recv().await, Some(ProxyMode::Global));
         assert_eq!(request(&path, "get mode").await.unwrap(), "global\n");
+        assert_eq!(request(&path, "set mode direct").await.unwrap(), "ok\n");
+        assert_eq!(mode_rx.recv().await, Some(ProxyMode::Direct));
+        assert_eq!(request(&path, "get mode").await.unwrap(), "direct\n");
         assert_eq!(request(&path, "set http3 on").await.unwrap(), "ok\n");
         assert_eq!(http3_rx.recv().await, Some(Http3Mode::Preferred));
         assert_eq!(request(&path, "get http3").await.unwrap(), "on\n");

@@ -185,7 +185,7 @@ Wintun 使用 `198.18.0.2` 作为 DNS，物理网卡的 DNS 配置保持不变�
   并在每次安装后运行 `sudo setcap cap_net_admin=ep /usr/local/bin/ws2tcp-local`。
   接口地址可用 `--tun-address` 和 `--tun-address6` 设置，默认分别为 `198.18.0.1/32` 和 `fd53:7773:3274::1/128`。
 - `auto` 模式下，只有命中代理规则的域名才会获得 Fake-IP，其他域名由上游 DNS 解析。
-  真实 IP 直连。`global` 模式下被接管的真实 IP 也走 Router。已有 Fake-IP 映射在过期前继续走 Router。
+  真实 IP 直连。`global` 模式下被接管的真实 IP 也走 Router。已有 Fake-IP 映射在过期前继续走 Router，切换到 `direct` 后新连接按原域名直连。
 - 通过 `--fake-ip-family` 或 TOML 配置项 `fake_ip_family` 控制合成地址，默认 `dual`。
   对代理域名，`ipv4` 模式对 AAAA 查询返回 NOERROR 空应答，`ipv6` 模式对 A 查询返回相同的空应答。
   直连查询原样转发给上游。旧名称 `--dns-family` 和 `dns_family` 仍可用，作用范围也改为仅限 Fake-IP。
@@ -230,6 +230,8 @@ proxy_mode = "auto"
 insecure = false
 custom_domain_rules = "custom-domains.txt"
 rule_refresh_interval_secs = 60
+# 建连超时秒数，包含上游代理或网关握手。可用 --connect-timeout-secs 覆盖，不限制连接建立后的转发时长。
+connect_timeout_secs = 10
 # gfwlist_urls = ["https://mirror.example/gfwlist.txt"]
 ```
 
@@ -288,11 +290,16 @@ cargo run -- --gateway wss://example.com --proxy-mode global
 ```bash
 ws2tcp-local config get --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"            # 全部设置
 ws2tcp-local config get mode --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
+ws2tcp-local config set mode direct --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
 ws2tcp-local config set mode global --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"   # 或 auto
 ws2tcp-local config set http3 on --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"      # off、on 或 only
 ```
 
-`mode` 为 `auto` 或 `global`。切换到 `auto` 时会先下载规则，加载完成前保持当前模式；
+使用 `--proxy-mode direct` 或 TOML `proxy_mode = "direct"` 可保留本地监听并绕过网关。
+启动时跳过网关认证和规则下载。切换只影响新连接，已配置的 TCP 上游代理仍然生效。
+TUN 撤销全局路由，保留 Fake-IP 网段以处理缓存地址。系统直接发出的流量不经过本地代理。
+
+`mode` 为 `auto`、`global` 或 `direct`。切换到 `auto` 时会先下载规则，加载完成前保持当前模式；
 如果加载失败，未命中域名将直连。`http3` 为 `off`、`on`（先走 HTTP/3，失败回落到 TCP）或 `only`（不回退），
 对新建隧道生效；gateway 不是 `wss://` 或设置了上游代理时会被拒绝。修改会记录到日志，不会写回配置文件。
 `ws2tcp-local reset-quic --control <PATH>` 会丢弃缓存的 HTTP/3 连接，下一条隧道将重新
@@ -361,7 +368,7 @@ upstream_proxy = "http://user:pass@proxy.example:3128"
                        自定义域名规则文件，每行一个 Squid dstdomain 条目
 --rule-refresh-interval-secs <SECONDS>
                        规则列表刷新间隔，单位为秒。默认值：60
---proxy-mode <MODE>    代理模式：auto 或 global。默认值：auto
+--proxy-mode <MODE>    代理模式：auto、global 或 direct。默认值：auto
 --insecure             跳过远端 WebSocket gateway 的 TLS 服务器证书校验。
                        默认：关闭
 --http3 [<MODE>]       gateway 隧道使用 HTTP/3（QUIC 上的 WebSocket，RFC 9220）
@@ -382,7 +389,7 @@ netstat --control <PATH> [--json] [--watch <SECONDS>]
 config get [mode|http3] --control <PATH>
                        查看运行中代理的某项设置，省略则显示全部
 config set <mode|http3> <VALUE> --control <PATH>
-                       修改运行中代理的设置：mode auto|global，http3 off|on|only
+                       修改运行中代理的设置：mode auto|global|direct，http3 off|on|only
 reset-quic --control <PATH>
                        丢弃运行中代理缓存的 HTTP/3 连接
 ```

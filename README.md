@@ -191,6 +191,8 @@ insecure = false
 # http3 = "on"
 custom_domain_rules = "custom-domains.txt"
 rule_refresh_interval_secs = 60
+# Connection deadline in seconds, including proxy or gateway handshake. CLI override --connect-timeout-secs. Does not limit relay time.
+connect_timeout_secs = 10
 # gfwlist_urls = ["https://mirror.example/gfwlist.txt"]
 ```
 
@@ -291,11 +293,17 @@ when `--control` is omitted, so with that path you can leave it out. macOS has n
 ```bash
 ws2tcp-local config get --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"            # all settings
 ws2tcp-local config get mode --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
+ws2tcp-local config set mode direct --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"
 ws2tcp-local config set mode global --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"   # or auto
 ws2tcp-local config set http3 on --control "$XDG_RUNTIME_DIR/ws2tcp-local.sock"      # off, on or only
 ```
 
-`mode` is `auto` or `global`. Switching to `auto` downloads the rules first and keeps the
+Use `--proxy-mode direct` or TOML `proxy_mode = "direct"` to bypass the gateway while keeping listeners open.
+Startup skips gateway authentication and rule downloads. Changes affect new connections only.
+Proxied TCP requests still honor the configured upstream proxy. TUN removes full capture routes
+and retains Fake-IP routes for cached addresses. Traffic outside TUN uses system routing.
+
+`mode` is `auto`, `global` or `direct`. Switching to `auto` downloads the rules first and keeps the
 current mode until they are loaded; if that fails, unmatched domains are connected directly.
 `http3` is `off`, `on` (HTTP/3 first, TCP as the fallback) or `only` (no fallback); it applies to new tunnels, and it is refused when the gateway
 is not `wss://` or an upstream proxy is set. Changes are logged and not written back to the
@@ -373,7 +381,7 @@ Restart after changing networks and keep a route to your management host.
   and `--tun-address6` are `198.18.0.1/32` and `fd53:7773:3274::1/128`.
 - In `auto` mode only domains matching proxy rules receive Fake-IP answers.
   Other queries use upstream DNS. Real IPs go direct. In `global` mode captured
-  real IPs also use the Router. Existing Fake-IP mappings keep using the Router until expiry.
+  real IPs also use the Router. Existing Fake-IP mappings keep using the Router until expiry unless you switch to `direct`.
 - `--fake-ip-family` or TOML `fake_ip_family` selects synthetic addresses (default `dual`).
   For proxied domains, `ipv4` returns an empty NOERROR response to AAAA queries and
   `ipv6` does the same for A queries. Direct queries always go upstream unchanged.
@@ -505,7 +513,7 @@ bytes sent and received, and says when HTTP/3 is paused after a failure (tunnels
                        Custom domain rules file, one Squid dstdomain entry per line
 --rule-refresh-interval-secs <SECONDS>
                        Rule list refresh interval in seconds. Default: 60
---proxy-mode <MODE>    Proxy mode: auto or global. Default: auto
+--proxy-mode <MODE>    Proxy mode: auto, global or direct. Default: auto
 --insecure             Skip verification of the remote WebSocket gateway TLS
                        certificate. Default: disabled
 --http3 [<MODE>]       How gateway tunnels use HTTP/3 (WebSocket over QUIC,
@@ -530,7 +538,7 @@ netstat --control <PATH> [--json] [--watch <SECONDS>]
 config get [mode|http3] --control <PATH>
                        Show a setting of a running proxy, or all of them
 config set <mode|http3> <VALUE> --control <PATH>
-                       Change a setting of a running proxy: mode auto|global,
+                       Change a setting of a running proxy: mode auto|global|direct,
                        http3 off|on|only
 reset-quic --control <PATH>
                        Drop the cached HTTP/3 connection of a running proxy

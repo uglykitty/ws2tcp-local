@@ -113,7 +113,7 @@ pub struct Args {
     #[arg(long = "gfwlist-url", value_name = "URL")]
     pub gfwlist_urls: Vec<String>,
 
-    /// Forwarding policy. global sends traffic to Router, auto uses domain rules.
+    /// Forwarding policy. global sends traffic to Router, auto uses domain rules, direct bypasses Router.
     #[cfg_attr(
         any(target_os = "linux", windows),
         doc = "Default: auto without --tun, global with --tun."
@@ -138,6 +138,10 @@ pub struct Args {
         default_missing_value = "on"
     )]
     pub http3: Option<CliHttp3Mode>,
+
+    /// Maximum seconds to establish a direct connection or gateway tunnel (default 10).
+    #[arg(long, value_name = "SECONDS")]
+    pub connect_timeout_secs: Option<u64>,
 
     /// Send all outgoing connections through this proxy server: http://[user:pass@]host[:port],
     /// socks5h://[user:pass@]host[:port] (the proxy resolves hostnames) or socks5://... (resolved
@@ -212,7 +216,7 @@ pub enum ConfigAction {
     /// Change a setting for as long as the proxy runs; the config file is not touched.
     Set {
         key: ConfigKey,
-        /// mode: auto or global. http3: off, on (HTTP/3 first, TCP as the fallback) or only.
+        /// mode: auto, global or direct. http3: off, on (HTTP/3 first, TCP as the fallback) or only.
         value: String,
     },
 }
@@ -270,6 +274,7 @@ impl From<CliAuthMode> for AuthMode {
 pub enum CliProxyMode {
     Auto,
     Global,
+    Direct,
 }
 
 impl From<CliProxyMode> for ProxyMode {
@@ -277,6 +282,7 @@ impl From<CliProxyMode> for ProxyMode {
         match mode {
             CliProxyMode::Auto => Self::Auto,
             CliProxyMode::Global => Self::Global,
+            CliProxyMode::Direct => Self::Direct,
         }
     }
 }
@@ -317,6 +323,7 @@ impl From<Args> for SettingsOverrides {
             proxy_mode: args.proxy_mode.map(Into::into),
             insecure: args.insecure,
             http3: args.http3.map(Into::into),
+            connect_timeout_secs: args.connect_timeout_secs,
             upstream_proxy: args.upstream_proxy,
         }
     }
